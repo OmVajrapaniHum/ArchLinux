@@ -2,7 +2,7 @@
 
 SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 INSTALL_DIR="/boot/scripts"
-SCRIPTS_LIST="restore-system.sh setup-archiso-rescue.sh snapshot-system.sh"
+SCRIPTS_LIST="rescue-restore.sh restore-system.sh setup-archiso-rescue.sh snapshot-system.sh"
 REQUIRED_TOOLS="findmnt"
 
 STATE="CHECK_ROOT"
