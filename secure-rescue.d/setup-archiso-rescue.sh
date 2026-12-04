@@ -22,6 +22,13 @@ ISO_LABEL=""
 REMAINING_TOOLS=""
 CUR_TOOL=""
 CUR_PKG=""
+PACMAN_OUT=""
+CURL_PROGRESS_OPTS="-sS"
+
+log_info() { printf "\033[1;34m[ INFO ]\033[0m %s\n" "$1"; }
+log_ok() { printf "\033[1;32m[  OK  ]\033[0m %s\n" "$1"; }
+log_warn() { printf "\033[1;33m[ WARN ]\033[0m %s\n" "$1"; }
+log_error() { printf "\033[1;31m[ERROR ]\033[0m %s\n" "$1" >&2; }
 
 cleanup() {
     if test -n "$MOUNT_TMP"; then
@@ -35,9 +42,15 @@ cleanup() {
 
 trap cleanup EXIT INT TERM
 
+if test -t 1; then
+    CURL_PROGRESS_OPTS="--progress-bar"
+fi
+
 while true; do
     case "$STATE" in
+
     CHECK_ROOT)
+        log_info "Checking root privileges..."
         test "$(id -u)" -eq 0
         case $? in
         0)
@@ -91,13 +104,13 @@ while true; do
         curl)
             CUR_PKG="curl"
             ;;
-        sha256sum|mktemp)
+        sha256sum | mktemp)
             CUR_PKG="coreutils"
             ;;
         awk)
             CUR_PKG="gawk"
             ;;
-        blkid|findmnt|mount|umount)
+        blkid | findmnt | mount | umount)
             CUR_PKG="util-linux"
             ;;
         *)
@@ -108,14 +121,14 @@ while true; do
         ;;
 
     INSTALL_TOOL_PKG)
-        printf "Installing missing dependency %s (package: %s)...\n" "$CUR_TOOL" "$CUR_PKG"
-        pacman -S --noconfirm --needed "$CUR_PKG"
+        log_warn "Missing tool: $CUR_TOOL. Installing package $CUR_PKG..."
+        PACMAN_OUT="$(pacman -S --noconfirm --needed "$CUR_PKG" 2>&1)"
         case $? in
         0)
             STATE="VERIFY_INSTALLED_TOOL"
             ;;
         *)
-            ERR_MSG="Failed to install package $CUR_PKG for $CUR_TOOL"
+            ERR_MSG="Failed to install package $CUR_PKG:\n$PACMAN_OUT"
             EXIT_CODE=1
             STATE="ERROR"
             ;;
@@ -126,6 +139,7 @@ while true; do
         command -v "$CUR_TOOL" >/dev/null 2>&1
         case $? in
         0)
+            log_ok "Tool $CUR_TOOL installed successfully."
             STATE="CHECK_TOOL_NEXT"
             ;;
         *)
@@ -137,6 +151,7 @@ while true; do
         ;;
 
     READ_BOOT_UUID)
+        log_info "Detecting /boot UUID and filesystem..."
         BOOT_UUID="$(findmnt -no UUID /boot || true)"
         test -n "$BOOT_UUID"
         case $? in
@@ -163,10 +178,12 @@ while true; do
             PATH_PREFIX="/boot"
             ;;
         esac
+        log_ok "Boot device ready (uuid=$BOOT_UUID, fstype=${BOOT_FSTYPE:-unknown}, prefix=${PATH_PREFIX:-/})."
         STATE="MAKE_TEMP_DIR"
         ;;
 
     MAKE_TEMP_DIR)
+        log_info "Preparing temporary work and mount directories..."
         WORK_DIR="$(mktemp -d /tmp/archiso_fsm_XXXXXX)"
         MOUNT_TMP="/mnt/archiso_mount_$$"
         STATE="MAKE_TARGET_DIRS"
@@ -187,10 +204,11 @@ while true; do
         ;;
 
     FETCH_SUMS)
-        printf "Fetching %s...\n" "$SUMS_NAME"
+        log_info "Fetching $SUMS_NAME..."
         curl -fsSL --retry 3 -o "$WORK_DIR/$SUMS_NAME" "$MIRROR_BASE/$SUMS_NAME"
         case $? in
         0)
+            log_ok "Fetched $SUMS_NAME."
             STATE="PARSE_HASH"
             ;;
         *)
@@ -223,32 +241,35 @@ while true; do
             STATE="COMPARE_HASH"
             ;;
         *)
-            printf "No local ISO present; download required.\n"
+            log_warn "No local ISO present; download required."
             STATE="DOWNLOAD_ISO"
             ;;
         esac
         ;;
 
     COMPARE_HASH)
+        log_info "Verifying existing local ISO checksum..."
         # Comparing SHA-256 avoids clock skew and unreliable Last-Modified headers on mirrors
         LOCAL_HASH="$(sha256sum "$LOCAL_ISO" | awk '{ print $1 }')"
         case "$LOCAL_HASH" in
         "$EXPECTED_HASH")
-            printf "Local ISO is up to date; skipping download.\n"
+            log_ok "Local ISO is up to date; skipping download."
             STATE="READ_LABEL"
             ;;
         *)
-            printf "Local ISO hash differs; download required.\n"
+            log_warn "Local ISO hash differs; download required."
             STATE="DOWNLOAD_ISO"
             ;;
         esac
         ;;
 
     DOWNLOAD_ISO)
-        printf "Downloading %s...\n" "$ISO_NAME"
-        curl -fsSL --retry 3 -o "$WORK_DIR/$ISO_NAME" "$MIRROR_BASE/$ISO_NAME"
+        log_info "Downloading $ISO_NAME..."
+        # shellcheck disable=SC2086
+        curl -fL --retry 3 $CURL_PROGRESS_OPTS -o "$WORK_DIR/$ISO_NAME" "$MIRROR_BASE/$ISO_NAME"
         case $? in
         0)
+            log_ok "Downloaded $ISO_NAME."
             STATE="VERIFY_HASH"
             ;;
         *)
@@ -260,9 +281,11 @@ while true; do
         ;;
 
     VERIFY_HASH)
-        printf "%s  %s\n" "$EXPECTED_HASH" "$WORK_DIR/$ISO_NAME" | sha256sum -c -
+        log_info "Verifying SHA-256 checksum for $ISO_NAME..."
+        printf "%s  %s\n" "$EXPECTED_HASH" "$WORK_DIR/$ISO_NAME" | sha256sum -c - >/dev/null 2>&1
         case $? in
         0)
+            log_ok "SHA-256 checksum verified."
             STATE="INSTALL_ISO"
             ;;
         *)
@@ -274,9 +297,11 @@ while true; do
         ;;
 
     INSTALL_ISO)
+        log_info "Installing ISO to $LOCAL_ISO..."
         cp -f "$WORK_DIR/$ISO_NAME" "$LOCAL_ISO"
         case $? in
         0)
+            log_ok "Installed $LOCAL_ISO."
             STATE="READ_LABEL"
             ;;
         *)
@@ -288,10 +313,12 @@ while true; do
         ;;
 
     READ_LABEL)
+        log_info "Reading ISO volume label..."
         ISO_LABEL="$(blkid -s LABEL -o value "$LOCAL_ISO" || true)"
         test -n "$ISO_LABEL"
         case $? in
         0)
+            log_ok "Detected ISO label: $ISO_LABEL"
             STATE="MOUNT_ISO"
             ;;
         *)
@@ -303,6 +330,7 @@ while true; do
         ;;
 
     MOUNT_ISO)
+        log_info "Mounting $LOCAL_ISO on $MOUNT_TMP..."
         mount -o loop,ro "$LOCAL_ISO" "$MOUNT_TMP"
         case $? in
         0)
@@ -317,6 +345,7 @@ while true; do
         ;;
 
     COPY_KERNEL)
+        log_info "Copying vmlinuz-linux to $TARGET_DIR..."
         cp -f "$MOUNT_TMP/arch/boot/x86_64/vmlinuz-linux" "$TARGET_DIR/vmlinuz-linux"
         case $? in
         0)
@@ -331,9 +360,11 @@ while true; do
         ;;
 
     COPY_INITRAMFS)
+        log_info "Copying initramfs-linux.img to $TARGET_DIR..."
         cp -f "$MOUNT_TMP/arch/boot/x86_64/initramfs-linux.img" "$TARGET_DIR/initramfs-linux.img"
         case $? in
         0)
+            log_ok "Kernel and initramfs updated in $TARGET_DIR."
             STATE="UNMOUNT_ISO"
             ;;
         *)
@@ -345,11 +376,13 @@ while true; do
         ;;
 
     UNMOUNT_ISO)
+        log_info "Unmounting ISO..."
         umount "$MOUNT_TMP" 2>/dev/null || true
         STATE="WRITE_ENTRY"
         ;;
 
     WRITE_ENTRY)
+        log_info "Writing systemd-boot entry $ENTRY_FILE..."
         cat <<EOF >"$ENTRY_FILE"
 title   Arch Linux Rescue (archiso)
 linux   ${PATH_PREFIX}/archiso/vmlinuz-linux
@@ -369,13 +402,12 @@ EOF
         ;;
 
     ERROR)
-        printf "%s\n" "$ERR_MSG" >&2
+        log_error "$ERR_MSG"
         STATE="CLEANUP"
         ;;
 
     DONE)
-        printf "Updated %s (label=%s, uuid=%s, prefix=%s)\n" \
-            "$ENTRY_FILE" "$ISO_LABEL" "$BOOT_UUID" "${PATH_PREFIX:-/}"
+        log_ok "Updated $ENTRY_FILE (label=$ISO_LABEL, uuid=$BOOT_UUID, prefix=${PATH_PREFIX:-/})"
         STATE="CLEANUP"
         ;;
 
