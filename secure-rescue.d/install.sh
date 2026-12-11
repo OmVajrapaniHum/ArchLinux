@@ -1,25 +1,26 @@
 #!/bin/sh
-
+# shellcheck disable=SC1007,SC1090,SC2319
 SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+for common_script in "$SCRIPT_DIR"/common/*.sh; do
+    test -f "$common_script"
+    case $? in
+    0)
+        . "$common_script"
+        ;;
+    esac
+done
+
 INSTALL_DIR="/boot/scripts"
-SCRIPTS_LIST="rescue-restore.sh restore-system.sh setup-archiso-rescue.sh snapshot-system.sh"
+SCRIPTS_LIST="common rescue-restore.sh restore-system.sh setup-archiso-rescue.sh snapshot-system.sh"
 REQUIRED_TOOLS="findmnt"
 
-STATE="CHECK_ROOT"
 EXIT_CODE=0
 ERR_MSG=""
 REMAINING_TOOLS=""
-CUR_TOOL=""
-CUR_PKG=""
-PACMAN_OUT=""
 REMAINING_SCRIPTS=""
 CUR_SCRIPT=""
 
-log_info() { printf "\033[1;34m[ INFO ]\033[0m %s\n" "$1"; }
-log_ok() { printf "\033[1;32m[  OK  ]\033[0m %s\n" "$1"; }
-log_warn() { printf "\033[1;33m[ WARN ]\033[0m %s\n" "$1"; }
-log_error() { printf "\033[1;31m[ERROR ]\033[0m %s\n" "$1" >&2; }
-
+STATE="CHECK_ROOT"
 while true; do
     case "$STATE" in
 
@@ -28,7 +29,7 @@ while true; do
         test "$(id -u)" -eq 0
         case $? in
         0)
-            STATE="CHECK_TOOLS_INIT"
+            STATE="CHECK_TOOLS"
             ;;
         *)
             ERR_MSG="Run as root (e.g. sudo $0)"
@@ -38,77 +39,15 @@ while true; do
         esac
         ;;
 
-    CHECK_TOOLS_INIT)
-        REMAINING_TOOLS="$REQUIRED_TOOLS"
-        STATE="CHECK_TOOL_NEXT"
-        ;;
-
-    CHECK_TOOL_NEXT)
-        case "$REMAINING_TOOLS" in
-        "")
+    CHECK_TOOLS)
+        log_info "Checking required tools..."
+        tools_required "$REQUIRED_TOOLS"
+        case $? in
+        0)
             STATE="CHECK_BOOT_MOUNT"
             ;;
-        *" "*)
-            CUR_TOOL="${REMAINING_TOOLS%% *}"
-            REMAINING_TOOLS="${REMAINING_TOOLS#* }"
-            STATE="CHECK_TOOL_VERIFY"
-            ;;
         *)
-            CUR_TOOL="$REMAINING_TOOLS"
-            REMAINING_TOOLS=""
-            STATE="CHECK_TOOL_VERIFY"
-            ;;
-        esac
-        ;;
-
-    CHECK_TOOL_VERIFY)
-        command -v "$CUR_TOOL" >/dev/null 2>&1
-        case $? in
-        0)
-            STATE="CHECK_TOOL_NEXT"
-            ;;
-        *)
-            STATE="RESOLVE_TOOL_PKG"
-            ;;
-        esac
-        ;;
-
-    RESOLVE_TOOL_PKG)
-        case "$CUR_TOOL" in
-        findmnt)
-            CUR_PKG="util-linux"
-            ;;
-        *)
-            CUR_PKG="$CUR_TOOL"
-            ;;
-        esac
-        STATE="INSTALL_TOOL_PKG"
-        ;;
-
-    INSTALL_TOOL_PKG)
-        log_warn "Missing tool: $CUR_TOOL. Installing package $CUR_PKG..."
-        PACMAN_OUT="$(pacman -S --noconfirm --needed "$CUR_PKG" 2>&1)"
-        case $? in
-        0)
-            STATE="VERIFY_INSTALLED_TOOL"
-            ;;
-        *)
-            ERR_MSG="Failed to install package $CUR_PKG:\n$PACMAN_OUT"
-            EXIT_CODE=1
-            STATE="ERROR"
-            ;;
-        esac
-        ;;
-
-    VERIFY_INSTALLED_TOOL)
-        command -v "$CUR_TOOL" >/dev/null 2>&1
-        case $? in
-        0)
-            log_ok "Tool $CUR_TOOL installed successfully."
-            STATE="CHECK_TOOL_NEXT"
-            ;;
-        *)
-            ERR_MSG="Command still missing after installing $CUR_PKG: $CUR_TOOL"
+            ERR_MSG="Missing required tools: $REMAINING_TOOLS"
             EXIT_CODE=1
             STATE="ERROR"
             ;;
@@ -156,7 +95,7 @@ while true; do
         ;;
 
     VERIFY_SOURCE_FILE)
-        test -f "$SCRIPT_DIR/$CUR_SCRIPT"
+        test -e "$SCRIPT_DIR/$CUR_SCRIPT"
         case $? in
         0)
             STATE="VERIFY_SOURCE_NEXT"
@@ -209,9 +148,15 @@ while true; do
 
     INSTALL_SCRIPT_COPY)
         log_info "Installing $CUR_SCRIPT to $INSTALL_DIR..."
-        cp -f "$SCRIPT_DIR/$CUR_SCRIPT" "$INSTALL_DIR/$CUR_SCRIPT"
+        cp -fR "$SCRIPT_DIR/$CUR_SCRIPT" "$INSTALL_DIR/$CUR_SCRIPT"
         case $? in
         0)
+            test -f "$INSTALL_DIR/$CUR_SCRIPT"
+            case $? in
+            0)
+                chmod 0755 "$INSTALL_DIR/$CUR_SCRIPT" 2>/dev/null || true
+                ;;
+            esac
             log_ok "Installed $INSTALL_DIR/$CUR_SCRIPT"
             STATE="INSTALL_SCRIPT_NEXT"
             ;;

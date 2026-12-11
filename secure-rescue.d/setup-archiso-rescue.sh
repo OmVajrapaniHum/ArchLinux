@@ -1,4 +1,14 @@
 #!/bin/sh
+# shellcheck disable=SC1007,SC1090,SC2319
+SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+for common_script in "$SCRIPT_DIR"/common/*.sh; do
+    test -f "$common_script"
+    case $? in
+    0)
+        . "$common_script"
+        ;;
+    esac
+done
 
 MIRROR_BASE="https://geo.mirror.pkgbuild.com/iso/latest"
 ISO_NAME="archlinux-x86_64.iso"
@@ -6,9 +16,10 @@ SUMS_NAME="sha256sums.txt"
 TARGET_DIR="/boot/archiso"
 LOCAL_ISO="$TARGET_DIR/$ISO_NAME"
 ENTRY_FILE="/boot/loader/entries/archiso.conf"
-REQUIRED_TOOLS="curl sha256sum blkid findmnt mount umount awk mktemp"
 
-STATE="CHECK_ROOT"
+REQUIRED_TOOLS="curl sha256sum blkid findmnt mount umount awk mktemp"
+REMAINING_TOOLS=""
+
 EXIT_CODE=0
 ERR_MSG=""
 WORK_DIR=""
@@ -19,33 +30,37 @@ PATH_PREFIX=""
 EXPECTED_HASH=""
 LOCAL_HASH=""
 ISO_LABEL=""
-REMAINING_TOOLS=""
-CUR_TOOL=""
-CUR_PKG=""
-PACMAN_OUT=""
 CURL_PROGRESS_OPTS="-sS"
 
-log_info() { printf "\033[1;34m[ INFO ]\033[0m %s\n" "$1"; }
-log_ok() { printf "\033[1;32m[  OK  ]\033[0m %s\n" "$1"; }
-log_warn() { printf "\033[1;33m[ WARN ]\033[0m %s\n" "$1"; }
-log_error() { printf "\033[1;31m[ERROR ]\033[0m %s\n" "$1" >&2; }
-
 cleanup() {
-    if test -n "$MOUNT_TMP"; then
+    case "$MOUNT_TMP" in
+    "")
+        ;;
+    *)
         umount "$MOUNT_TMP" 2>/dev/null || true
         rmdir "$MOUNT_TMP" 2>/dev/null || true
-    fi
-    if test -n "$WORK_DIR"; then
+        ;;
+    esac
+
+    case "$WORK_DIR" in
+    "")
+        ;;
+    *)
         rm -rf "$WORK_DIR"
-    fi
+        ;;
+    esac
 }
 
 trap cleanup EXIT INT TERM
 
-if test -t 1; then
+test -t 1
+case $? in
+0)
     CURL_PROGRESS_OPTS="--progress-bar"
-fi
+    ;;
+esac
 
+STATE="CHECK_ROOT"
 while true; do
     case "$STATE" in
 
@@ -54,7 +69,7 @@ while true; do
         test "$(id -u)" -eq 0
         case $? in
         0)
-            STATE="CHECK_TOOLS_INIT"
+            STATE="CHECK_TOOLS"
             ;;
         *)
             ERR_MSG="Run as root (e.g. sudo $0)"
@@ -64,86 +79,15 @@ while true; do
         esac
         ;;
 
-    CHECK_TOOLS_INIT)
-        REMAINING_TOOLS="$REQUIRED_TOOLS"
-        STATE="CHECK_TOOL_NEXT"
-        ;;
-
-    CHECK_TOOL_NEXT)
-        case "$REMAINING_TOOLS" in
-        "")
+    CHECK_TOOLS)
+        log_info "Checking required tools..."
+        tools_required "$REQUIRED_TOOLS"
+        case $? in
+        0)
             STATE="READ_BOOT_UUID"
             ;;
-        *" "*)
-            CUR_TOOL="${REMAINING_TOOLS%% *}"
-            REMAINING_TOOLS="${REMAINING_TOOLS#* }"
-            STATE="CHECK_TOOL_VERIFY"
-            ;;
         *)
-            CUR_TOOL="$REMAINING_TOOLS"
-            REMAINING_TOOLS=""
-            STATE="CHECK_TOOL_VERIFY"
-            ;;
-        esac
-        ;;
-
-    CHECK_TOOL_VERIFY)
-        command -v "$CUR_TOOL" >/dev/null 2>&1
-        case $? in
-        0)
-            STATE="CHECK_TOOL_NEXT"
-            ;;
-        *)
-            STATE="RESOLVE_TOOL_PKG"
-            ;;
-        esac
-        ;;
-
-    RESOLVE_TOOL_PKG)
-        case "$CUR_TOOL" in
-        curl)
-            CUR_PKG="curl"
-            ;;
-        sha256sum | mktemp)
-            CUR_PKG="coreutils"
-            ;;
-        awk)
-            CUR_PKG="gawk"
-            ;;
-        blkid | findmnt | mount | umount)
-            CUR_PKG="util-linux"
-            ;;
-        *)
-            CUR_PKG="$CUR_TOOL"
-            ;;
-        esac
-        STATE="INSTALL_TOOL_PKG"
-        ;;
-
-    INSTALL_TOOL_PKG)
-        log_warn "Missing tool: $CUR_TOOL. Installing package $CUR_PKG..."
-        PACMAN_OUT="$(pacman -S --noconfirm --needed "$CUR_PKG" 2>&1)"
-        case $? in
-        0)
-            STATE="VERIFY_INSTALLED_TOOL"
-            ;;
-        *)
-            ERR_MSG="Failed to install package $CUR_PKG:\n$PACMAN_OUT"
-            EXIT_CODE=1
-            STATE="ERROR"
-            ;;
-        esac
-        ;;
-
-    VERIFY_INSTALLED_TOOL)
-        command -v "$CUR_TOOL" >/dev/null 2>&1
-        case $? in
-        0)
-            log_ok "Tool $CUR_TOOL installed successfully."
-            STATE="CHECK_TOOL_NEXT"
-            ;;
-        *)
-            ERR_MSG="Command still missing after installing $CUR_PKG: $CUR_TOOL"
+            ERR_MSG="Missing required tools: $REMAINING_TOOLS"
             EXIT_CODE=1
             STATE="ERROR"
             ;;
@@ -169,9 +113,8 @@ while true; do
     DETECT_ESP_PREFIX)
         BOOT_FSTYPE="$(findmnt -no FSTYPE /boot || true)"
         # Paths in systemd-boot entries are relative to the ESP when /boot itself is vfat
-        test "$BOOT_FSTYPE" = "vfat"
-        case $? in
-        0)
+        case "$BOOT_FSTYPE" in
+        vfat)
             PATH_PREFIX=""
             ;;
         *)
@@ -185,8 +128,17 @@ while true; do
     MAKE_TEMP_DIR)
         log_info "Preparing temporary work and mount directories..."
         WORK_DIR="$(mktemp -d /tmp/archiso_fsm_XXXXXX)"
-        MOUNT_TMP="/mnt/archiso_mount_$$"
-        STATE="MAKE_TARGET_DIRS"
+        case $? in
+        0)
+            MOUNT_TMP="$WORK_DIR/mnt"
+            STATE="MAKE_TARGET_DIRS"
+            ;;
+        *)
+            ERR_MSG="Failed to create temporary work directory"
+            EXIT_CODE=1
+            STATE="ERROR"
+            ;;
+        esac
         ;;
 
     MAKE_TARGET_DIRS)
@@ -383,6 +335,7 @@ while true; do
 
     WRITE_ENTRY)
         log_info "Writing systemd-boot entry $ENTRY_FILE..."
+        mkdir -p "$(dirname -- "$ENTRY_FILE")"
         cat <<EOF >"$ENTRY_FILE"
 title   Arch Linux Rescue (archiso)
 linux   ${PATH_PREFIX}/archiso/vmlinuz-linux

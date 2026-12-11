@@ -1,10 +1,22 @@
 #!/bin/sh
+# shellcheck disable=SC1007,SC1090,SC2319
+SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+for common_script in "$SCRIPT_DIR"/common/*.sh; do
+    test -f "$common_script"
+    case $? in
+    0)
+        . "$common_script"
+        ;;
+    esac
+done
 
 BACKUP_ROOT="/home/data/backups"
 MAX_SNAPSHOTS=3
 LATEST_LINK="$BACKUP_ROOT/latest"
 RSYNC_RESTORE_OPTS="-aAXH --stats -h --delete --omit-dir-times"
+
 REQUIRED_TOOLS="rsync findmnt"
+REMAINING_TOOLS=""
 
 SNAP_1=""
 SNAP_2=""
@@ -16,19 +28,10 @@ SNAP_DIR=""
 BOOT_SRC_DIR=""
 ROOT_SRC_DIR=""
 CONFIRM=""
-REMAINING_TOOLS=""
-CUR_TOOL=""
-CUR_PKG=""
-PACMAN_OUT=""
 ERR_MSG=""
 EXIT_CODE=0
 
 STATE="CHECK_ROOT"
-
-log_info() { printf "\033[1;34m[ INFO ]\033[0m %s\n" "$1"; }
-log_ok() { printf "\033[1;32m[  OK  ]\033[0m %s\n" "$1"; }
-log_warn() { printf "\033[1;33m[ WARN ]\033[0m %s\n" "$1"; }
-log_error() { printf "\033[1;31m[ERROR ]\033[0m %s\n" "$1" >&2; }
 
 while true; do
     case "$STATE" in
@@ -37,7 +40,7 @@ while true; do
         test "$(id -u)" -eq 0
         case $? in
         0)
-            STATE="CHECK_TOOLS_INIT"
+            STATE="CHECK_TOOLS"
             ;;
         *)
             ERR_MSG="Run as root (e.g. sudo $0)"
@@ -47,80 +50,15 @@ while true; do
         esac
         ;;
 
-    CHECK_TOOLS_INIT)
-        REMAINING_TOOLS="$REQUIRED_TOOLS"
-        STATE="CHECK_TOOL_NEXT"
-        ;;
-
-    CHECK_TOOL_NEXT)
-        case "$REMAINING_TOOLS" in
-        "")
+    CHECK_TOOLS)
+        log_info "Checking required tools..."
+        tools_required "$REQUIRED_TOOLS"
+        case $? in
+        0)
             STATE="CHECK_BACKUP_MOUNT"
             ;;
-        *" "*)
-            CUR_TOOL="${REMAINING_TOOLS%% *}"
-            REMAINING_TOOLS="${REMAINING_TOOLS#* }"
-            STATE="CHECK_TOOL_VERIFY"
-            ;;
         *)
-            CUR_TOOL="$REMAINING_TOOLS"
-            REMAINING_TOOLS=""
-            STATE="CHECK_TOOL_VERIFY"
-            ;;
-        esac
-        ;;
-
-    CHECK_TOOL_VERIFY)
-        command -v "$CUR_TOOL" >/dev/null 2>&1
-        case $? in
-        0)
-            STATE="CHECK_TOOL_NEXT"
-            ;;
-        *)
-            STATE="RESOLVE_TOOL_PKG"
-            ;;
-        esac
-        ;;
-
-    RESOLVE_TOOL_PKG)
-        case "$CUR_TOOL" in
-        rsync)
-            CUR_PKG="rsync"
-            ;;
-        findmnt)
-            CUR_PKG="util-linux"
-            ;;
-        *)
-            CUR_PKG="$CUR_TOOL"
-            ;;
-        esac
-        STATE="INSTALL_TOOL_PKG"
-        ;;
-
-    INSTALL_TOOL_PKG)
-        log_warn "Missing tool: $CUR_TOOL. Installing package $CUR_PKG..."
-        PACMAN_OUT="$(pacman -S --noconfirm --needed "$CUR_PKG" 2>&1)"
-        case $? in
-        0)
-            STATE="VERIFY_INSTALLED_TOOL"
-            ;;
-        *)
-            ERR_MSG="Failed to install package $CUR_PKG:\n$PACMAN_OUT"
-            EXIT_CODE=1
-            STATE="ERROR"
-            ;;
-        esac
-        ;;
-
-    VERIFY_INSTALLED_TOOL)
-        command -v "$CUR_TOOL" >/dev/null 2>&1
-        case $? in
-        0)
-            log_ok "Tool $CUR_TOOL installed successfully."
-            STATE="CHECK_TOOL_NEXT"
-            ;;
-        *)
-            ERR_MSG="Command still missing after installing $CUR_PKG: $CUR_TOOL"
+            ERR_MSG="Missing required tools: $REMAINING_TOOLS"
             EXIT_CODE=1
             STATE="ERROR"
             ;;
@@ -128,14 +66,14 @@ while true; do
         ;;
 
     CHECK_BACKUP_MOUNT)
-        log_info "Checking backup mountpoint /home/data..."
-        findmnt -rn -M /home/data >/dev/null 2>&1
+        log_info "Checking backup directory $BACKUP_ROOT..."
+        test -d "$BACKUP_ROOT"
         case $? in
         0)
             STATE="LOAD_SNAPSHOTS"
             ;;
         *)
-            ERR_MSG="Backup mountpoint /home/data is not mounted; aborting."
+            ERR_MSG="Backup directory $BACKUP_ROOT does not exist; aborting."
             EXIT_CODE=1
             STATE="ERROR"
             ;;
@@ -148,12 +86,21 @@ while true; do
         SNAP_3=""
         SNAP_TOTAL=0
 
-        # Newest complete snapshots first (up to MAX_SNAPSHOTS = 3)
-        for snap_path in $(find "$BACKUP_ROOT" -mindepth 1 -maxdepth 1 -type d -name '[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]_[0-9][0-9][0-9][0-9][0-9][0-9]' | sort -r); do
-            if test -e "$snap_path/.incomplete"; then
+        while IFS= read -r snap_path; do
+            case "$snap_path" in
+            "")
+                continue
+                ;;
+            esac
+
+            test -e "$snap_path/.incomplete"
+            case $? in
+            0)
                 log_warn "Skipping incomplete snapshot: $snap_path"
                 continue
-            fi
+                ;;
+            esac
+
             SNAP_TOTAL="$((SNAP_TOTAL + 1))"
             case "$SNAP_TOTAL" in
             1)
@@ -166,16 +113,39 @@ while true; do
                 SNAP_3="$snap_path"
                 ;;
             esac
-            test "$SNAP_TOTAL" -ge "$MAX_SNAPSHOTS" && break
-        done
+
+            test "$SNAP_TOTAL" -ge "$MAX_SNAPSHOTS"
+            case $? in
+            0)
+                break
+                ;;
+            esac
+        done <<EOF
+$(find "$BACKUP_ROOT" -mindepth 1 -maxdepth 1 -type d -name '[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]_[0-9][0-9][0-9][0-9][0-9][0-9]' 2>/dev/null | sort -r)
+EOF
 
         LATEST_TARGET=""
-        if test -L "$LATEST_LINK"; then
-            LATEST_TARGET="$(readlink -f "$LATEST_LINK")"
-            if test -z "$LATEST_TARGET" || ! test -d "$LATEST_TARGET" || test -e "$LATEST_TARGET/.incomplete"; then
+        test -L "$LATEST_LINK"
+        case $? in
+        0)
+            LATEST_TARGET="$(readlink -f "$LATEST_LINK" 2>/dev/null || true)"
+            case "$LATEST_TARGET" in
+            "")
                 LATEST_TARGET=""
-            fi
-        fi
+                ;;
+            *)
+                test -d "$LATEST_TARGET" && test ! -e "$LATEST_TARGET/.incomplete"
+                case $? in
+                0)
+                    ;;
+                *)
+                    LATEST_TARGET=""
+                    ;;
+                esac
+                ;;
+            esac
+            ;;
+        esac
 
         test "$SNAP_TOTAL" -gt 0
         case $? in
@@ -192,81 +162,63 @@ while true; do
 
     PROMPT_SNAPSHOT)
         printf "\nAvailable snapshots (newest first):\n"
-        test -n "$SNAP_1" && printf "  1) %s\n" "$SNAP_1"
-        test -n "$SNAP_2" && printf "  2) %s\n" "$SNAP_2"
-        test -n "$SNAP_3" && printf "  3) %s\n" "$SNAP_3"
-        test -n "$LATEST_TARGET" && printf "  [Enter] -> latest (%s)\n" "$LATEST_TARGET"
+        case "$SNAP_1" in
+        "") ;;
+        *) printf "  1) %s\n" "$SNAP_1" ;;
+        esac
+        case "$SNAP_2" in
+        "") ;;
+        *) printf "  2) %s\n" "$SNAP_2" ;;
+        esac
+        case "$SNAP_3" in
+        "") ;;
+        *) printf "  3) %s\n" "$SNAP_3" ;;
+        esac
+        case "$LATEST_TARGET" in
+        "") ;;
+        *) printf "  [Enter] -> latest (%s)\n" "$LATEST_TARGET" ;;
+        esac
 
         printf "Select [1-3, Enter for latest]: "
         read -r SEL_CHOICE
 
         case "$SEL_CHOICE" in
         "")
-            case "$LATEST_TARGET" in
-            "")
-                ERR_MSG="No valid 'latest' symlink found and no snapshot number selected."
-                EXIT_CODE=1
-                STATE="ERROR"
-                ;;
-            *)
-                SNAP_DIR="$LATEST_TARGET"
-                STATE="VERIFY_SNAPSHOT_DIRS"
-                ;;
-            esac
+            SNAP_DIR="$LATEST_TARGET"
             ;;
         1)
-            case "$SNAP_1" in
-            "")
-                ERR_MSG="Entry 1 does not exist."
-                EXIT_CODE=1
-                STATE="ERROR"
-                ;;
-            *)
-                SNAP_DIR="$SNAP_1"
-                STATE="VERIFY_SNAPSHOT_DIRS"
-                ;;
-            esac
+            SNAP_DIR="$SNAP_1"
             ;;
         2)
-            case "$SNAP_2" in
-            "")
-                ERR_MSG="Entry 2 does not exist."
-                EXIT_CODE=1
-                STATE="ERROR"
-                ;;
-            *)
-                SNAP_DIR="$SNAP_2"
-                STATE="VERIFY_SNAPSHOT_DIRS"
-                ;;
-            esac
+            SNAP_DIR="$SNAP_2"
             ;;
         3)
-            case "$SNAP_3" in
-            "")
-                ERR_MSG="Entry 3 does not exist."
-                EXIT_CODE=1
-                STATE="ERROR"
-                ;;
-            *)
-                SNAP_DIR="$SNAP_3"
-                STATE="VERIFY_SNAPSHOT_DIRS"
-                ;;
-            esac
+            SNAP_DIR="$SNAP_3"
             ;;
         *)
             ERR_MSG="Invalid selection: '$SEL_CHOICE' (expected 1, 2, 3, or Enter)."
             EXIT_CODE=1
             STATE="ERROR"
+            continue
+            ;;
+        esac
+
+        case "$SNAP_DIR" in
+        "")
+            ERR_MSG="Selected snapshot or valid 'latest' target is not available."
+            EXIT_CODE=1
+            STATE="ERROR"
+            ;;
+        *)
+            STATE="VERIFY_SNAPSHOT_DIRS"
             ;;
         esac
         ;;
 
     VERIFY_SNAPSHOT_DIRS)
-        if test -e "$SNAP_DIR/.incomplete"; then
-            ERR_MSG="Target snapshot is marked incomplete: $SNAP_DIR"
-            EXIT_CODE=1
-            STATE="ERROR"
-        else
+        test ! -e "$SNAP_DIR/.incomplete"
+        case $? in
+        0)
             ROOT_SRC_DIR="$SNAP_DIR/root"
             BOOT_SRC_DIR="$SNAP_DIR/boot"
             test -d "$ROOT_SRC_DIR" && test -d "$BOOT_SRC_DIR"
@@ -281,7 +233,13 @@ while true; do
                 STATE="ERROR"
                 ;;
             esac
-        fi
+            ;;
+        *)
+            ERR_MSG="Target snapshot is marked incomplete: $SNAP_DIR"
+            EXIT_CODE=1
+            STATE="ERROR"
+            ;;
+        esac
         ;;
 
     CONFIRM_RESTORE)
@@ -319,12 +277,24 @@ while true; do
             "$ROOT_SRC_DIR/" /
         case $? in
         0 | 24)
-            if ! findmnt -rn -M /etc/resolv.conf >/dev/null 2>&1; then
-                if test -L "$ROOT_SRC_DIR/etc/resolv.conf" || test -f "$ROOT_SRC_DIR/etc/resolv.conf"; then
+            test -L /etc/resolv.conf
+            case $? in
+            0)
+                log_warn "/etc/resolv.conf is a symlink; skipping."
+                ;;
+            *)
+                test -L "$ROOT_SRC_DIR/etc/resolv.conf" || test -f "$ROOT_SRC_DIR/etc/resolv.conf"
+                case $? in
+                0)
                     rm -f /etc/resolv.conf 2>/dev/null || true
                     cp -a "$ROOT_SRC_DIR/etc/resolv.conf" /etc/resolv.conf
-                fi
-            fi
+                    ;;
+                *)
+                    log_warn "No resolv.conf found in snapshot; skipping."
+                    ;;
+                esac
+                ;;
+            esac
             log_ok "Root filesystem restored."
             STATE="RESTORE_BOOT_FS"
             ;;

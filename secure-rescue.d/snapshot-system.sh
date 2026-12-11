@@ -1,4 +1,14 @@
 #!/bin/sh
+# shellcheck disable=SC1007,SC1090,SC2319
+SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+for common_script in "$SCRIPT_DIR"/common/*.sh; do
+    test -f "$common_script"
+    case $? in
+    0)
+        . "$common_script"
+        ;;
+    esac
+done
 
 BACKUP_ROOT="/home/data/backups"
 MAX_SNAPSHOTS=3
@@ -9,33 +19,26 @@ LATEST_LINK="$BACKUP_ROOT/latest"
 RSYNC_BASE_OPTS="-aAXH --stats -h --delete-excluded"
 REQUIRED_TOOLS="rsync findmnt"
 
-STATE="CHECK_ROOT"
 EXIT_CODE=0
 ERR_MSG=""
 REF_SNAP=""
 ROOT_LINK=""
 BOOT_LINK=""
 REMAINING_TOOLS=""
-CUR_TOOL=""
-CUR_PKG=""
 SNAP_COUNT=0
 REMOVE_COUNT=0
 OLD_SNAP=""
-PACMAN_OUT=""
 
-log_info()  { printf "\033[1;34m[ INFO ]\033[0m %s\n" "$1"; }
-log_ok()    { printf "\033[1;32m[  OK  ]\033[0m %s\n" "$1"; }
-log_warn()  { printf "\033[1;33m[ WARN ]\033[0m %s\n" "$1"; }
-log_error() { printf "\033[1;31m[ERROR ]\033[0m %s\n" "$1" >&2; }
-
+STATE="CHECK_ROOT"
 while true; do
     case "$STATE" in
+
     CHECK_ROOT)
         log_info "Checking root privileges..."
         test "$(id -u)" -eq 0
         case $? in
         0)
-            STATE="CHECK_TOOLS_INIT"
+            STATE="CHECK_TOOLS"
             ;;
         *)
             ERR_MSG="Run as root (e.g. sudo $0)"
@@ -45,80 +48,15 @@ while true; do
         esac
         ;;
 
-    CHECK_TOOLS_INIT)
-        REMAINING_TOOLS="$REQUIRED_TOOLS"
-        STATE="CHECK_TOOL_NEXT"
-        ;;
-
-    CHECK_TOOL_NEXT)
-        case "$REMAINING_TOOLS" in
-        "")
+    CHECK_TOOLS)
+        log_info "Checking required tools..."
+        tools_required "$REQUIRED_TOOLS"
+        case $? in
+        0)
             STATE="CHECK_TARGET_MOUNT"
             ;;
-        *" "*)
-            CUR_TOOL="${REMAINING_TOOLS%% *}"
-            REMAINING_TOOLS="${REMAINING_TOOLS#* }"
-            STATE="CHECK_TOOL_VERIFY"
-            ;;
         *)
-            CUR_TOOL="$REMAINING_TOOLS"
-            REMAINING_TOOLS=""
-            STATE="CHECK_TOOL_VERIFY"
-            ;;
-        esac
-        ;;
-
-    CHECK_TOOL_VERIFY)
-        command -v "$CUR_TOOL" >/dev/null 2>&1
-        case $? in
-        0)
-            STATE="CHECK_TOOL_NEXT"
-            ;;
-        *)
-            STATE="RESOLVE_TOOL_PKG"
-            ;;
-        esac
-        ;;
-
-    RESOLVE_TOOL_PKG)
-        case "$CUR_TOOL" in
-        rsync)
-            CUR_PKG="rsync"
-            ;;
-        findmnt)
-            CUR_PKG="util-linux"
-            ;;
-        *)
-            CUR_PKG="$CUR_TOOL"
-            ;;
-        esac
-        STATE="INSTALL_TOOL_PKG"
-        ;;
-
-    INSTALL_TOOL_PKG)
-        log_warn "Missing tool: $CUR_TOOL. Installing package $CUR_PKG..."
-        PACMAN_OUT="$(pacman -S --noconfirm --needed "$CUR_PKG" 2>&1)"
-        case $? in
-        0)
-            STATE="VERIFY_INSTALLED_TOOL"
-            ;;
-        *)
-            ERR_MSG="Failed to install package $CUR_PKG:\n$PACMAN_OUT"
-            EXIT_CODE=1
-            STATE="ERROR"
-            ;;
-        esac
-        ;;
-
-    VERIFY_INSTALLED_TOOL)
-        command -v "$CUR_TOOL" >/dev/null 2>&1
-        case $? in
-        0)
-            log_ok "Tool $CUR_TOOL installed successfully."
-            STATE="CHECK_TOOL_NEXT"
-            ;;
-        *)
-            ERR_MSG="Command still missing after installing $CUR_PKG: $CUR_TOOL"
+            ERR_MSG="Missing required tools: $REMAINING_TOOLS"
             EXIT_CODE=1
             STATE="ERROR"
             ;;
@@ -145,7 +83,7 @@ while true; do
         mkdir -p "$BACKUP_ROOT" "$DEST_DIR/root" "$DEST_DIR/boot"
         case $? in
         0)
-            : > "$INCOMPLETE_MARKER"
+            : >"$INCOMPLETE_MARKER"
             STATE="RESOLVE_LINKS"
             ;;
         *)
@@ -158,32 +96,70 @@ while true; do
 
     RESOLVE_LINKS)
         REF_SNAP=""
-        if test -L "$LATEST_LINK"; then
-            REF_SNAP="$(readlink -f "$LATEST_LINK")"
-        fi
-
-        case "$REF_SNAP" in
-        "")
-            REF_SNAP="$(find "$BACKUP_ROOT" -mindepth 1 -maxdepth 1 -type d -name '[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]_[0-9][0-9][0-9][0-9][0-9][0-9]' | sort -r | while read -r d; do test -e "$d/.incomplete" || { printf "%s\n" "$d"; break; }; done)"
-            ;;
-        *)
-            if test -e "$REF_SNAP/.incomplete"; then
-                REF_SNAP=""
-            fi
+        test -L "$LATEST_LINK"
+        case $? in
+        0)
+            REF_SNAP="$(readlink -f "$LATEST_LINK" 2>/dev/null || true)"
             ;;
         esac
 
-        if test -n "$REF_SNAP" && test -d "$REF_SNAP/root"; then
-            ROOT_LINK="--link-dest=$REF_SNAP/root"
-        else
-            ROOT_LINK=""
-        fi
+        case "$REF_SNAP" in
+        "")
+            REF_SNAP="$(find "$BACKUP_ROOT" -mindepth 1 -maxdepth 1 -type d -name '[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]_[0-9][0-9][0-9][0-9][0-9][0-9]' 2>/dev/null | sort -r | while IFS= read -r d; do
+                case "$d" in
+                "$DEST_DIR")
+                    continue
+                    ;;
+                esac
+                test -e "$d/.incomplete"
+                case $? in
+                0)
+                    ;;
+                *)
+                    printf "%s\n" "$d"
+                    break
+                    ;;
+                esac
+            done)"
+            ;;
+        *)
+            test -e "$REF_SNAP/.incomplete"
+            case $? in
+            0)
+                log_warn "Latest snapshot $REF_SNAP is incomplete; ignoring."
+                REF_SNAP=""
+                ;;
+            esac
+            ;;
+        esac
 
-        if test -n "$REF_SNAP" && test -d "$REF_SNAP/boot"; then
-            BOOT_LINK="--link-dest=$REF_SNAP/boot"
-        else
+        case "$REF_SNAP" in
+        "")
+            ROOT_LINK=""
             BOOT_LINK=""
-        fi
+            ;;
+        *)
+            test -d "$REF_SNAP/root"
+            case $? in
+            0)
+                ROOT_LINK="--link-dest=$REF_SNAP/root"
+                ;;
+            *)
+                ROOT_LINK=""
+                ;;
+            esac
+
+            test -d "$REF_SNAP/boot"
+            case $? in
+            0)
+                BOOT_LINK="--link-dest=$REF_SNAP/boot"
+                ;;
+            *)
+                BOOT_LINK=""
+                ;;
+            esac
+            ;;
+        esac
 
         STATE="BACKUP_ROOT_FS"
         ;;
@@ -221,7 +197,7 @@ while true; do
             ;;
         esac
         case $? in
-        0|24)
+        0 | 24)
             log_ok "Root filesystem backed up."
             STATE="BACKUP_BOOT_FS"
             ;;
@@ -238,17 +214,17 @@ while true; do
         case "$BOOT_LINK" in
         "")
             rsync -rt --stats -h --delete \
-                --exclude="/archiso/***" \
+                --exclude="/archiso/*" \
                 /boot/ "$DEST_DIR/boot/"
             ;;
         *)
             rsync -rt --stats -h --delete "$BOOT_LINK" \
-                --exclude="/archiso/***" \
+                --exclude="/archiso/*" \
                 /boot/ "$DEST_DIR/boot/"
             ;;
         esac
         case $? in
-        0|24)
+        0 | 24)
             log_ok "Boot filesystem backed up."
             STATE="FINALIZE_SNAPSHOT"
             ;;
@@ -277,7 +253,7 @@ while true; do
 
     ROTATE_SNAPSHOTS)
         log_info "Checking snapshot rotation (max: $MAX_SNAPSHOTS)..."
-        SNAP_COUNT="$(find "$BACKUP_ROOT" -mindepth 1 -maxdepth 1 -type d -name '[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]_[0-9][0-9][0-9][0-9][0-9][0-9]' | wc -l)"
+        SNAP_COUNT="$(find "$BACKUP_ROOT" -mindepth 1 -maxdepth 1 -type d -name '[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]_[0-9][0-9][0-9][0-9][0-9][0-9]' 2>/dev/null | wc -l)"
         test "$SNAP_COUNT" -gt "$MAX_SNAPSHOTS"
         case $? in
         0)
@@ -294,7 +270,7 @@ while true; do
         test "$REMOVE_COUNT" -gt 0
         case $? in
         0)
-            OLD_SNAP="$(find "$BACKUP_ROOT" -mindepth 1 -maxdepth 1 -type d -name '[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]_[0-9][0-9][0-9][0-9][0-9][0-9]' | sort | head -n 1)"
+            OLD_SNAP="$(find "$BACKUP_ROOT" -mindepth 1 -maxdepth 1 -type d -name '[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]_[0-9][0-9][0-9][0-9][0-9][0-9]' 2>/dev/null | sort | head -n 1)"
             case "$OLD_SNAP" in
             "")
                 STATE="UPDATE_LATEST"
