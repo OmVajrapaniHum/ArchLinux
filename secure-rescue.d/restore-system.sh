@@ -3,7 +3,7 @@
 BACKUP_ROOT="/home/data/backups"
 MAX_SNAPSHOTS=3
 LATEST_LINK="$BACKUP_ROOT/latest"
-RSYNC_RESTORE_OPTS="-aAXH --stats -h --delete"
+RSYNC_RESTORE_OPTS="-aAXH --stats -h --delete --omit-dir-times"
 REQUIRED_TOOLS="rsync findmnt"
 
 SNAP_1=""
@@ -302,6 +302,7 @@ while true; do
 
     RESTORE_ROOT_FS)
         log_info "Restoring root filesystem (/) from $ROOT_SRC_DIR..."
+        rm -f /etc/.resolv.conf.* 2>/dev/null || true
         # shellcheck disable=SC2086
         rsync $RSYNC_RESTORE_OPTS --one-file-system \
             --exclude="/dev/*" \
@@ -313,10 +314,17 @@ while true; do
             --exclude="/mnt/*" \
             --exclude="/media/*" \
             --exclude="/home/data/*" \
+            --exclude="/etc/resolv.conf" \
             --exclude="/lost+found" \
             "$ROOT_SRC_DIR/" /
         case $? in
         0 | 24)
+            if ! findmnt -rn -M /etc/resolv.conf >/dev/null 2>&1; then
+                if test -L "$ROOT_SRC_DIR/etc/resolv.conf" || test -f "$ROOT_SRC_DIR/etc/resolv.conf"; then
+                    rm -f /etc/resolv.conf 2>/dev/null || true
+                    cp -a "$ROOT_SRC_DIR/etc/resolv.conf" /etc/resolv.conf
+                fi
+            fi
             log_ok "Root filesystem restored."
             STATE="RESTORE_BOOT_FS"
             ;;

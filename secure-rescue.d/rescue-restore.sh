@@ -3,7 +3,7 @@
 TARGET_ROOT="/mnt"
 TARGET_BOOT="/mnt/boot"
 TARGET_DATA="/mnt/home/data"
-CHROOT_RESTORE_SCRIPT="/boot/scripts/restore-system.sh"
+RESTORE_SCRIPT_REL="/boot/scripts/restore-system.sh"
 REQUIRED_TOOLS="lsblk findmnt mount umount arch-chroot"
 
 STATE="CHECK_ROOT"
@@ -18,9 +18,9 @@ BOOT_DEV=""
 DATA_DEV=""
 INPUT_DEV=""
 
-log_info() { printf "\033[1;34m[ INFO ]\033[0m %s\n" "$1"; }
-log_ok() { printf "\033[1;32m[  OK  ]\033[0m %s\n" "$1"; }
-log_warn() { printf "\033[1;33m[ WARN ]\033[0m %s\n" "$1"; }
+log_info()  { printf "\033[1;34m[ INFO ]\033[0m %s\n" "$1"; }
+log_ok()    { printf "\033[1;32m[  OK  ]\033[0m %s\n" "$1"; }
+log_warn()  { printf "\033[1;33m[ WARN ]\033[0m %s\n" "$1"; }
 log_error() { printf "\033[1;31m[ERROR ]\033[0m %s\n" "$1" >&2; }
 
 while true; do
@@ -78,7 +78,7 @@ while true; do
 
     RESOLVE_TOOL_PKG)
         case "$CUR_TOOL" in
-        lsblk | findmnt | mount | umount)
+        lsblk|findmnt|mount|umount)
             CUR_PKG="util-linux"
             ;;
         arch-chroot)
@@ -99,7 +99,7 @@ while true; do
             STATE="VERIFY_INSTALLED_TOOL"
             ;;
         *)
-            ERR_MSG="Failed to install package $CUR_PKG:\n$PACMAN_OUT"
+            ERR_MSG="Failed to install package $CUR_PKG: $PACMAN_OUT"
             EXIT_CODE=1
             STATE="ERROR"
             ;;
@@ -296,15 +296,15 @@ while true; do
         ;;
 
     VERIFY_RESTORE_SCRIPT)
-        log_info "Checking for $TARGET_ROOT$CHROOT_RESTORE_SCRIPT..."
-        test -f "$TARGET_ROOT$CHROOT_RESTORE_SCRIPT"
+        log_info "Checking for $TARGET_ROOT$RESTORE_SCRIPT_REL..."
+        test -f "$TARGET_ROOT$RESTORE_SCRIPT_REL"
         case $? in
         0)
-            log_ok "Found restore script at $TARGET_ROOT$CHROOT_RESTORE_SCRIPT."
+            log_ok "Found restore script at $TARGET_ROOT$RESTORE_SCRIPT_REL."
             STATE="RUN_RESTORE"
             ;;
         *)
-            ERR_MSG="Restore script not found at $TARGET_ROOT$CHROOT_RESTORE_SCRIPT"
+            ERR_MSG="Restore script not found at $TARGET_ROOT$RESTORE_SCRIPT_REL"
             EXIT_CODE=1
             STATE="ERROR"
             ;;
@@ -313,7 +313,7 @@ while true; do
 
     RUN_RESTORE)
         log_info "Launching restore inside chroot ($TARGET_ROOT)..."
-        arch-chroot "$TARGET_ROOT" sh "$CHROOT_RESTORE_SCRIPT"
+        arch-chroot "$TARGET_ROOT" sh "$RESTORE_SCRIPT_REL"
         case $? in
         0)
             log_ok "Restore completed inside chroot."
