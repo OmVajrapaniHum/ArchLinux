@@ -11,6 +11,10 @@ WHY THIS ARCHITECTURE
 - No BTRFS (KISS & Reliability): Uses ext4 on /, vfat on /boot, and
   xfs on /home and /home/data paired with rsync (--link-dest) hardlink
   snapshots instead of subvolumes or copy-on-write complexity.
+- No Timeshift (Too Heavy & Opinionated): Avoids Timeshift's extra
+  abstraction layers, background assumptions, and configuration overhead
+  in favor of direct, transparent rsync snapshots and simple rotation
+  with full control over paths, exclusions, and exit behavior.
 - No Rescue USB Stick Required: Stages the ArchISO image, kernel, and
   initramfs on /boot/archiso and boots it directly from systemd-boot
   (via UUID, img_loop, and copytoram).
