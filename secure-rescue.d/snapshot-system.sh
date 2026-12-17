@@ -15,60 +15,52 @@ LATEST_LINK="$BACKUP_ROOT/latest"
 RSYNC_BASE_OPTS="-aAXH --stats -h --delete-excluded"
 REQUIRED_TOOLS="rsync findmnt"
 
-Log info "Checking root privileges..."
-if [ "$(id -u)" -ne 0 ]; then
-    Log error "Run as root (e.g. sudo $0)"
+Log info "Checking root..."
+[ "$(id -u)" -eq 0 ] || {
+    Log error "Must run as root (e.g. sudo $0)."
     exit 1
-fi
+}
 
-Log info "Checking required tools..."
+Log info "Checking tools..."
 tools_required "$REQUIRED_TOOLS" || {
-    Log error "Missing required tools: $REQUIRED_TOOLS"
+    Log error "Missing tools: $REQUIRED_TOOLS"
     exit 1
 }
 
-Log info "Checking target mountpoint /home/data..."
+Log info "Checking /home/data mount..."
 findmnt -rn -M /home/data >/dev/null 2>&1 || {
-    Log error "Target mountpoint /home/data is not mounted; aborting."
+    Log error "/home/data not mounted."
     exit 1
 }
 
-Log info "Creating target directories for snapshot $STAMP..."
+Log info "Creating dirs for $STAMP..."
 mkdir -p "$BACKUP_ROOT" "$DEST_DIR/root" "$DEST_DIR/boot" || {
-    Log error "Failed to create backup directory $DEST_DIR"
+    Log error "Cannot create $DEST_DIR."
     exit 1
 }
 : >"$INCOMPLETE_MARKER"
 
 REF_SNAP=""
-if [ -L "$LATEST_LINK" ]; then
-    _latest_target="$(readlink -f "$LATEST_LINK" 2>/dev/null || true)"
-    if [ -n "$_latest_target" ]; then
-        if [ -e "$_latest_target/.incomplete" ]; then
-            Log warn "Latest snapshot $_latest_target is incomplete; ignoring."
-        else
-            REF_SNAP="$_latest_target"
-        fi
-    fi
-fi
+_latest_target=""
+[ -L "$LATEST_LINK" ] && _latest_target="$(readlink -f "$LATEST_LINK" 2>/dev/null || true)"
+[ -n "$_latest_target" ] && [ -e "$_latest_target/.incomplete" ] && Log warn "Latest incomplete; ignored: $_latest_target"
+[ -n "$_latest_target" ] && [ ! -e "$_latest_target/.incomplete" ] && REF_SNAP="$_latest_target"
 
-if [ -z "$REF_SNAP" ]; then
+[ -z "$REF_SNAP" ] && {
     REF_SNAP="$(find "$BACKUP_ROOT" -mindepth 1 -maxdepth 1 -type d -name '[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]_[0-9][0-9][0-9][0-9][0-9][0-9]' 2>/dev/null | sort -r | while IFS= read -r _d; do
         [ "$_d" = "$DEST_DIR" ] && continue
         [ -e "$_d/.incomplete" ] && continue
         printf "%s\n" "$_d"
         break
     done)"
-fi
+}
 
 ROOT_LINK=""
 BOOT_LINK=""
-if [ -n "$REF_SNAP" ]; then
-    [ -d "$REF_SNAP/root" ] && ROOT_LINK="--link-dest=$REF_SNAP/root"
-    [ -d "$REF_SNAP/boot" ] && BOOT_LINK="--link-dest=$REF_SNAP/boot"
-fi
+[ -n "$REF_SNAP" ] && [ -d "$REF_SNAP/root" ] && ROOT_LINK="--link-dest=$REF_SNAP/root"
+[ -n "$REF_SNAP" ] && [ -d "$REF_SNAP/boot" ] && BOOT_LINK="--link-dest=$REF_SNAP/boot"
 
-Log info "Backing up root filesystem (/) via rsync..."
+Log info "Backing up /..."
 rsync $RSYNC_BASE_OPTS --one-file-system ${ROOT_LINK:+"$ROOT_LINK"} \
     --exclude="/dev/*" \
     --exclude="/proc/*" \
@@ -82,33 +74,33 @@ rsync $RSYNC_BASE_OPTS --one-file-system ${ROOT_LINK:+"$ROOT_LINK"} \
     / "$DEST_DIR/root/"
 
 case $? in
-0 | 24) Log ok "Root filesystem backed up." ;;
+0 | 24) Log ok "Backed up /." ;;
 *)
-    Log error "rsync failed while backing up /"
+    Log error "rsync failed on /."
     exit 1
     ;;
 esac
 
-Log info "Backing up boot filesystem (/boot) via rsync..."
+Log info "Backing up /boot..."
 rsync -rt --stats -h --delete ${BOOT_LINK:+"$BOOT_LINK"} \
     --exclude="/archiso/*" \
     /boot/ "$DEST_DIR/boot/"
 
 case $? in
-0 | 24) Log ok "Boot filesystem backed up." ;;
+0 | 24) Log ok "Backed up /boot." ;;
 *)
-    Log error "rsync failed while backing up /boot"
+    Log error "rsync failed on /boot."
     exit 1
     ;;
 esac
 
-Log info "Finalizing snapshot $STAMP..."
+Log info "Finalizing $STAMP..."
 rm -f "$INCOMPLETE_MARKER" || {
-    Log error "Failed to remove incomplete marker in $DEST_DIR"
+    Log error "Cannot remove marker in $DEST_DIR."
     exit 1
 }
 
-Log info "Checking snapshot rotation (max: $MAX_SNAPSHOTS)..."
+Log info "Rotating snapshots (keep $MAX_SNAPSHOTS)..."
 while true; do
     _old_snap="$(find "$BACKUP_ROOT" -mindepth 1 -maxdepth 1 -type d -name '[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]_[0-9][0-9][0-9][0-9][0-9][0-9]' 2>/dev/null | sort | head -n 1)"
     _snap_count="$(find "$BACKUP_ROOT" -mindepth 1 -maxdepth 1 -type d -name '[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]_[0-9][0-9][0-9][0-9][0-9][0-9]' 2>/dev/null | wc -l)"
@@ -118,16 +110,16 @@ while true; do
 
     Log warn "Removing old snapshot: $_old_snap"
     rm -rf "$_old_snap" || {
-        Log error "Failed to remove old snapshot $_old_snap"
+        Log error "Failed to remove $_old_snap."
         exit 1
     }
 done
 
-Log info "Updating symlink 'latest'..."
+Log info "Updating 'latest' link..."
 ln -sfn "$DEST_DIR" "$LATEST_LINK" || {
-    Log error "Failed to update symlink $LATEST_LINK"
+    Log error "Failed to update $LATEST_LINK."
     exit 1
 }
 
-Log ok "Backup completed: $DEST_DIR"
+Log ok "Backup done: $DEST_DIR"
 exit 0

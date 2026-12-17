@@ -11,7 +11,7 @@ PromptDevice() {
 
     case "$_pd_input" in
     "")
-        ERR_MSG="$1 partition is required."
+        ERR_MSG="$1 partition required."
         EXIT_CODE=1
         return 1
         ;;
@@ -20,7 +20,7 @@ PromptDevice() {
     esac
 
     if [ ! -b "$_pd_dev" ]; then
-        ERR_MSG="Block device does not exist: $_pd_dev"
+        ERR_MSG="Missing block device: $_pd_dev"
         EXIT_CODE=1
         return 1
     fi
@@ -34,18 +34,18 @@ MountTarget() {
 
     Log info "Mounting $1 on $2..."
     mkdir -p "$2" || {
-        ERR_MSG="Failed to create mountpoint $2"
+        ERR_MSG="Cannot create mountpoint: $2"
         EXIT_CODE=1
         return 1
     }
 
     if findmnt -rn -M "$2" >/dev/null 2>&1; then
-        Log warn "$2 is already mounted; skipping mount."
+        Log warn "$2 already mounted; skipped."
         return 0
     fi
 
     mount "$1" "$2" || {
-        ERR_MSG="Failed to mount $1 on $2"
+        ERR_MSG="Mount failed: $1 -> $2"
         EXIT_CODE=1
         return 1
     }

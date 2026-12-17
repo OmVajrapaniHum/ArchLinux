@@ -10,18 +10,18 @@ tools_required() {
         *) _pkg="$_tool" ;;
         esac
 
-        Log warn "Missing tool: $_tool. Installing $_pkg..."
+        Log warn "Missing $_tool; installing $_pkg..."
         pacman -S --noconfirm --needed "$_pkg" || {
-            Log error "Failed to install package $_pkg."
+            Log error "Install failed: $_pkg."
             return 1
         }
 
         if ! command -v "$_tool" >/dev/null 2>&1; then
-            Log error "Command still missing after installing $_pkg: $_tool"
+            Log error "Still missing after $_pkg: $_tool"
             return 1
         fi
 
-        Log ok "Tool $_tool ready."
+        Log ok "$_tool ready."
     done
 
     return 0

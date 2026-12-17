@@ -13,14 +13,14 @@ RESTORE_SCRIPT_REL="/boot/scripts/restore-system.sh"
 REQUIRED_TOOLS="lsblk findmnt mount umount arch-chroot"
 
 Log info "Checking root privileges..."
-if [ "$(id -u)" -ne 0 ]; then
-    Log error "Run as root (e.g. $0)"
+[ "$(id -u)" -eq 0 ] || {
+    Log error "Must run as root (e.g. sudo $0)."
     exit 1
-fi
+}
 
 Log info "Checking required tools..."
 tools_required "$REQUIRED_TOOLS" || {
-    Log error "Missing required tools: $REQUIRED_TOOLS"
+    Log error "Missing tools: $REQUIRED_TOOLS"
     exit 1
 }
 
@@ -61,19 +61,19 @@ MountTarget "$DATA_DEV" "$TARGET_DATA" || {
     exit 1
 }
 
-Log info "Checking for $TARGET_ROOT$RESTORE_SCRIPT_REL..."
-if [ ! -f "$TARGET_ROOT$RESTORE_SCRIPT_REL" ]; then
-    Log error "Restore script not found at $TARGET_ROOT$RESTORE_SCRIPT_REL"
-    exit 1
-fi
-Log ok "Found restore script at $TARGET_ROOT$RESTORE_SCRIPT_REL."
-
-Log info "Launching restore inside chroot ($TARGET_ROOT)..."
-arch-chroot "$TARGET_ROOT" sh "$RESTORE_SCRIPT_REL" || {
-    Log error "Restore script exited with a non-zero status."
+Log info "Checking $TARGET_ROOT$RESTORE_SCRIPT_REL..."
+[ -f "$TARGET_ROOT$RESTORE_SCRIPT_REL" ] || {
+    Log error "Restore script missing: $TARGET_ROOT$RESTORE_SCRIPT_REL"
     exit 1
 }
-Log ok "Restore completed inside chroot."
+Log ok "Restore script found."
 
-Log ok "All mount & restore steps finished. Unmount with 'umount -R /mnt' and reboot when ready."
+Log info "Running restore in chroot ($TARGET_ROOT)..."
+arch-chroot "$TARGET_ROOT" sh "$RESTORE_SCRIPT_REL" || {
+    Log error "Restore failed (non-zero exit)."
+    exit 1
+}
+Log ok "Restore finished."
+
+Log ok "Done. Unmount with 'umount -R /mnt' and reboot when ready."
 exit 0

@@ -12,21 +12,21 @@ LATEST_LINK="$BACKUP_ROOT/latest"
 RSYNC_RESTORE_OPTS="-aAXH --stats -h --delete --omit-dir-times"
 REQUIRED_TOOLS="rsync findmnt"
 
-Log info "Checking root privileges..."
-if [ "$(id -u)" -ne 0 ]; then
-    Log error "Run as root (e.g. sudo $0)"
-    exit 1
-fi
-
-Log info "Checking required tools..."
-tools_required "$REQUIRED_TOOLS" || {
-    Log error "Missing required tools: $REQUIRED_TOOLS"
+Log info "Checking root..."
+[ "$(id -u)" -eq 0 ] || {
+    Log error "Must run as root (e.g. sudo $0)."
     exit 1
 }
 
-Log info "Checking backup directory $BACKUP_ROOT..."
+Log info "Checking tools..."
+tools_required "$REQUIRED_TOOLS" || {
+    Log error "Missing tools: $REQUIRED_TOOLS"
+    exit 1
+}
+
+Log info "Checking $BACKUP_ROOT..."
 test -d "$BACKUP_ROOT" || {
-    Log error "Backup directory $BACKUP_ROOT does not exist; aborting."
+    Log error "Missing backup dir: $BACKUP_ROOT"
     exit 1
 }
 
@@ -37,11 +37,10 @@ SNAP_TOTAL=0
 
 while IFS= read -r _snap_path; do
     [ -z "$_snap_path" ] && continue
-
-    if [ -e "$_snap_path/.incomplete" ]; then
-        Log warn "Skipping incomplete snapshot: $_snap_path"
+    [ -e "$_snap_path/.incomplete" ] && {
+        Log warn "Skipping incomplete: $_snap_path"
         continue
-    fi
+    }
 
     SNAP_TOTAL="$((SNAP_TOTAL + 1))"
     case "$SNAP_TOTAL" in
@@ -56,17 +55,14 @@ $(find "$BACKUP_ROOT" -mindepth 1 -maxdepth 1 -type d -name '[0-9][0-9][0-9][0-9
 EOF
 
 LATEST_TARGET=""
-if [ -L "$LATEST_LINK" ]; then
-    _target="$(readlink -f "$LATEST_LINK" 2>/dev/null || true)"
-    if [ -n "$_target" ] && [ -d "$_target" ] && [ ! -e "$_target/.incomplete" ]; then
-        LATEST_TARGET="$_target"
-    fi
-fi
+_target=""
+[ -L "$LATEST_LINK" ] && _target="$(readlink -f "$LATEST_LINK" 2>/dev/null || true)"
+[ -n "$_target" ] && [ -d "$_target" ] && [ ! -e "$_target/.incomplete" ] && LATEST_TARGET="$_target"
 
-if [ "$SNAP_TOTAL" -le 0 ]; then
-    Log error "No complete snapshots found under $BACKUP_ROOT."
+[ "$SNAP_TOTAL" -le 0 ] && {
+    Log error "No complete snapshots in $BACKUP_ROOT."
     exit 1
-fi
+}
 
 printf "\nAvailable snapshots (newest first):\n"
 [ -n "$SNAP_1" ] && printf "  1) %s\n" "$SNAP_1"
@@ -83,40 +79,40 @@ case "$_sel_choice" in
 2) SNAP_DIR="$SNAP_2" ;;
 3) SNAP_DIR="$SNAP_3" ;;
 *)
-    Log error "Invalid selection: '$_sel_choice' (expected 1, 2, 3, or Enter)."
+    Log error "Invalid choice: '$_sel_choice' (use 1-3 or Enter)."
     exit 1
     ;;
 esac
 
-if [ -z "$SNAP_DIR" ]; then
-    Log error "Selected snapshot or valid 'latest' target is not available."
+[ -n "$SNAP_DIR" ] || {
+    Log error "No valid snapshot or 'latest' target."
     exit 1
-fi
+}
 
-if [ -e "$SNAP_DIR/.incomplete" ]; then
-    Log error "Target snapshot is marked incomplete: $SNAP_DIR"
+[ ! -e "$SNAP_DIR/.incomplete" ] || {
+    Log error "Snapshot incomplete: $SNAP_DIR"
     exit 1
-fi
+}
 
 ROOT_SRC_DIR="$SNAP_DIR/root"
 BOOT_SRC_DIR="$SNAP_DIR/boot"
 
-if [ ! -d "$ROOT_SRC_DIR" ] || [ ! -d "$BOOT_SRC_DIR" ]; then
-    Log error "Missing root/ or boot/ subdirectory in: $SNAP_DIR"
+[ -d "$ROOT_SRC_DIR" ] && [ -d "$BOOT_SRC_DIR" ] || {
+    Log error "Missing root/ or boot/ in: $SNAP_DIR"
     exit 1
-fi
-Log ok "Selected snapshot: $SNAP_DIR"
+}
+Log ok "Snapshot: $SNAP_DIR"
 
-Log warn "Restore will overwrite / and /boot from: $SNAP_DIR"
+Log warn "Will overwrite / and /boot from: $SNAP_DIR"
 printf "Type 'yes' to continue: "
 read -r _confirm
 
-if [ "$_confirm" != "yes" ]; then
-    Log error "Restore cancelled by user."
+[ "$_confirm" = "yes" ] || {
+    Log error "Cancelled."
     exit 1
-fi
+}
 
-Log info "Restoring root filesystem (/) from $ROOT_SRC_DIR..."
+Log info "Restoring / from $ROOT_SRC_DIR..."
 rm -f /etc/.resolv.conf.* 2>/dev/null || true
 
 rsync $RSYNC_RESTORE_OPTS --one-file-system \
@@ -135,31 +131,29 @@ rsync $RSYNC_RESTORE_OPTS --one-file-system \
 
 case $? in
 0 | 24)
-    if [ -L /etc/resolv.conf ]; then
-        Log warn "/etc/resolv.conf is a symlink; skipping."
-    elif [ -L "$ROOT_SRC_DIR/etc/resolv.conf" ] || [ -f "$ROOT_SRC_DIR/etc/resolv.conf" ]; then
+    [ -L /etc/resolv.conf ] && Log warn "/etc/resolv.conf is symlink; skipped."
+    [ ! -L /etc/resolv.conf ] && { [ -L "$ROOT_SRC_DIR/etc/resolv.conf" ] || [ -f "$ROOT_SRC_DIR/etc/resolv.conf" ]; } && {
         rm -f /etc/resolv.conf 2>/dev/null || true
         cp -a "$ROOT_SRC_DIR/etc/resolv.conf" /etc/resolv.conf
-    else
-        Log warn "No resolv.conf found in snapshot; skipping."
-    fi
-    Log ok "Root filesystem restored."
+    }
+    [ ! -L /etc/resolv.conf ] && [ ! -L "$ROOT_SRC_DIR/etc/resolv.conf" ] && [ ! -f "$ROOT_SRC_DIR/etc/resolv.conf" ] && Log warn "No resolv.conf in snapshot; skipped."
+    Log ok "Restored /."
     ;;
 *)
-    Log error "rsync failed while restoring /"
+    Log error "rsync failed on /."
     exit 1
     ;;
 esac
 
-Log info "Restoring boot filesystem (/boot) from $BOOT_SRC_DIR..."
+Log info "Restoring /boot from $BOOT_SRC_DIR..."
 rsync -rt --stats -h "$BOOT_SRC_DIR/" /boot/
 case $? in
-0 | 24) Log ok "Boot filesystem restored." ;;
+0 | 24) Log ok "Restored /boot." ;;
 *)
-    Log error "rsync failed while restoring /boot"
+    Log error "rsync failed on /boot."
     exit 1
     ;;
 esac
 
-Log ok "Restore completed. Reboot if needed (systemctl reboot)."
+Log ok "Done. Reboot if needed (systemctl reboot)."
 exit 0
