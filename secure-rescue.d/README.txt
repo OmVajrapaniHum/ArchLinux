@@ -81,8 +81,8 @@ BOOT & RESCUE FLOW
 +----+----+    |  copytoram)   |
      |         +-------+-------+
      |                 |
-     |                 +---> Interactive recovery via rescue-restore.sh
-     |                       (PromptDevice -> MountTarget -> restore)
+     |                 +---> Mount /boot, copy scripts off /boot,
+     |                       and run rescue-restore.sh
      |
      +---> Normal operation & snapshots via snapshot-system.sh
            (rsync + --link-dest -> /home/data/backups, rotation)
@@ -132,3 +132,51 @@ USAGE
    /boot/loader/entries/archiso.conf with copytoram. Reboot and pick
    "Arch Linux Rescue (archiso)" in systemd-boot when needed.
    sudo ./setup-archiso-rescue.sh
+
+
+RECOVERY GUIDE INSIDE ARCHISO
+-----------------------------
+
+When restoring from inside the ArchISO rescue environment, mounting /boot
+and copying the scripts directory to a temporary folder before running
+rescue-restore.sh keeps the scripts decoupled from /boot while /boot is
+being mounted and restored:
+
+1. Boot into the rescue environment:
+   Select "Arch Linux Rescue (archiso)" in systemd-boot (or boot from
+   external ArchISO media).
+
+2. Inspect block devices and confirm partition assignments:
+   lsblk -o NAME,SIZE,FSTYPE,LABEL,PARTLABEL,MOUNTPOINTS
+   Typical layout:
+   - ROOT:              /dev/sdc3 (ext4)
+   - BOOT:              /dev/sdc1 (vfat)
+   - DATA (/home/data): /dev/sdb1 (xfs)
+
+3. Mount /boot and copy the scripts folder off the boot partition:
+   mkdir -p /mnt/boot-src /tmp/rescue-scripts
+   mount /dev/sdc1 /mnt/boot-src
+   cp -a /mnt/boot-src/scripts/. /tmp/rescue-scripts/
+   umount /mnt/boot-src
+
+4. Run rescue-restore.sh from the copied scripts directory:
+   cd /tmp/rescue-scripts
+   ./rescue-restore.sh
+   Follow the interactive device prompts:
+   - ROOT:              sdc3 (or /dev/sdc3)
+   - BOOT:              sdc1 (or /dev/sdc1)
+   - DATA (/home/data): sdb1 (or /dev/sdb1)
+   rescue-restore.sh mounts the partitions under /mnt, /mnt/boot, and
+   /mnt/home/data, verifies restore-system.sh, and runs it inside
+   arch-chroot /mnt.
+
+5. Select a snapshot and confirm restoration:
+   Choose 1-3 (or press Enter for 'latest') and type 'yes' when asked to
+   overwrite / and /boot.
+
+6. Unmount and reboot:
+   Once restore finishes cleanly, exit /tmp/rescue-scripts, unmount /mnt,
+   and reboot:
+     cd /
+     umount -R /mnt
+     reboot
