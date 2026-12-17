@@ -1,0 +1,104 @@
+ARCHLINUX SYSTEM & RESCUE ARCHITECTURE
+======================================
+
+Intended layout for the workstation storage, bootloader, backup targets,
+and POSIX /bin/sh maintenance scripts.
+
+INTENT & WHY THIS DESIGN
+------------------------
+1. No BTRFS (KISS Principle & Reliability):
+   - Uses proven, straightforward filesystems: ext4 on /, vfat on /boot,
+     and xfs on /home and /home/data.
+   - Avoids subvolume, copy-on-write, and filesystem-level snapshot
+     complexity in favor of simple directories, rsync (--link-dest), and
+     clear recovery paths.
+   - Prioritizes operational simplicity (KISS) and predictable
+     reliability over filesystem features.
+
+2. Independence from a Rescue USB Stick:
+   - The ArchISO image, kernel, and initramfs are staged directly on the
+     ESP (/boot/archiso) and wired into systemd-boot via
+     /boot/loader/entries/archiso.conf (using img_dev by UUID, img_loop,
+     and copytoram).
+   - If the system fails to boot or needs recovery, you do not need an
+     external USB stick; the rescue environment boots directly from the
+     internal drive.
+
+STORAGE & MOUNT TOPOLOGY
+----------------------
+
+  [sda] (931.5G)
+   +-- sda1 -----------------> /home (xfs)
+
+  [sdb] (931.5G)
+   +-- sdb1 -----------------> /home/data (xfs)
+                                +-- backups/
+                                     +-- latest -> <YYYYMMDD_HHMMSS>
+                                     +-- <YYYYMMDD_HHMMSS>/ (or .incomplete)
+                                     +-- <YYYYMMDD_HHMMSS>/
+
+  [sdc] (465.8G)
+   +-- sdc1 -----------------> /boot (vfat / ESP / systemd-boot)
+   |                            +-- loader/entries/archiso.conf
+   |                            +-- archiso/
+   |                                 +-- archlinux-x86_64.iso
+   |                                 +-- vmlinuz-linux
+   |                                 +-- initramfs-linux.img
+   +-- sdc2 -----------------> [SWAP]
+   +-- sdc3 -----------------> / (ext4)
+
+BOOT & RESCUE FLOW
+------------------
+
+  Power On / UEFI Firmware
+          |
+          v
+  +-----------------------+
+  |     systemd-boot      |  (/boot / sdc1)
+  +-----------+-----------+
+              |
+     +--------+--------+
+     |                 |
+     v                 v
++---------+    +---------------+
+|  Arch   |    | Arch Linux    |
+|  Linux  |    | Rescue        |
+| (sdc3)  |    | (archiso +    |
++----+----+    |  copytoram)   |
+     |         +-------+-------+
+     |                 |
+     |                 +---> Interactive recovery via rescue-restore.sh
+     |                       (PromptDevice -> MountTarget -> restore)
+     |
+     +---> Normal operation & snapshots via snapshot-system.sh
+           (rsync + --link-dest -> /home/data/backups, rotation)
+
+SCRIPT & LIBRARY STRUCTURE
+--------------------------
+
+  Project Root (secure-rescue.d)
+   +-- common/
+   |    +-- 00_global_variables.sh   Global constants, paths & defaults
+   |    +-- 01_output_formatted.sh   Structured logging (Log, [ 4-CHAR-LABEL ])
+   |    +-- 02_tools_required.sh     Tool checks & on-demand installation
+   |    +-- 03_rescue_restore.sh     Device prompting & target mount helpers
+   |    +-- 04_prerequisite.sh       Requirement validation (Required)
+   +-- install.sh                    Initial system setup / installation
+   +-- snapshot-system.sh            Incremental snapshot of / and /boot
+   +-- restore-system.sh             Restore snapshot onto target system
+   +-- rescue-restore.sh             Interactive partition prompt, mount & restore
+   +-- setup-archiso-rescue.sh       Fetch/verify ISO, stage kernel/initramfs,
+                                     write systemd-boot entry
+   +-- README.txt                    Plain-text usage guide
+
+DESIGN PRINCIPLES
+-----------------
+- KISS & reliability: ext4/vfat/xfs + rsync hardlink snapshots instead of
+  BTRFS complexity.
+- Self-contained recovery: internal systemd-boot ArchISO entry removes
+  reliance on an external rescue USB stick.
+- Strict POSIX /bin/sh compatibility (shellcheck and shfmt clean).
+- Flat control flow with explicit exit-status checks and centralized
+  helpers in common/.
+- Compact loops using positional parameters (set --) and field splitting
+  (IFS) to avoid repetition.
