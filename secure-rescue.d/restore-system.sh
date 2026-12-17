@@ -3,10 +3,7 @@
 
 SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 for common_script in "$SCRIPT_DIR"/common/*.sh; do
-    test -f "$common_script"
-    case $? in
-    0) . "$common_script" ;;
-    esac
+    test -f "$common_script" && . "$common_script"
 done
 
 BACKUP_ROOT="/home/data/backups"
@@ -16,34 +13,22 @@ RSYNC_RESTORE_OPTS="-aAXH --stats -h --delete --omit-dir-times"
 REQUIRED_TOOLS="rsync findmnt"
 
 Log info "Checking root privileges..."
-test "$(id -u)" -eq 0
-case $? in
-0) ;;
-*)
+if [ "$(id -u)" -ne 0 ]; then
     Log error "Run as root (e.g. sudo $0)"
     exit 1
-    ;;
-esac
+fi
 
 Log info "Checking required tools..."
-tools_required "$REQUIRED_TOOLS"
-case $? in
-0) ;;
-*)
+tools_required "$REQUIRED_TOOLS" || {
     Log error "Missing required tools: $REQUIRED_TOOLS"
     exit 1
-    ;;
-esac
+}
 
 Log info "Checking backup directory $BACKUP_ROOT..."
-test -d "$BACKUP_ROOT"
-case $? in
-0) ;;
-*)
+test -d "$BACKUP_ROOT" || {
     Log error "Backup directory $BACKUP_ROOT does not exist; aborting."
     exit 1
-    ;;
-esac
+}
 
 SNAP_1=""
 SNAP_2=""
@@ -51,17 +36,12 @@ SNAP_3=""
 SNAP_TOTAL=0
 
 while IFS= read -r _snap_path; do
-    case "$_snap_path" in
-    "") continue ;;
-    esac
+    [ -z "$_snap_path" ] && continue
 
-    test -e "$_snap_path/.incomplete"
-    case $? in
-    0)
+    if [ -e "$_snap_path/.incomplete" ]; then
         Log warn "Skipping incomplete snapshot: $_snap_path"
         continue
-        ;;
-    esac
+    fi
 
     SNAP_TOTAL="$((SNAP_TOTAL + 1))"
     case "$SNAP_TOTAL" in
@@ -70,57 +50,29 @@ while IFS= read -r _snap_path; do
     3) SNAP_3="$_snap_path" ;;
     esac
 
-    test "$SNAP_TOTAL" -ge "$MAX_SNAPSHOTS"
-    case $? in
-    0) break ;;
-    esac
+    [ "$SNAP_TOTAL" -ge "$MAX_SNAPSHOTS" ] && break
 done <<EOF
 $(find "$BACKUP_ROOT" -mindepth 1 -maxdepth 1 -type d -name '[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]_[0-9][0-9][0-9][0-9][0-9][0-9]' 2>/dev/null | sort -r)
 EOF
 
 LATEST_TARGET=""
-test -L "$LATEST_LINK"
-case $? in
-0)
+if [ -L "$LATEST_LINK" ]; then
     _target="$(readlink -f "$LATEST_LINK" 2>/dev/null || true)"
-    case "$_target" in
-    "") ;;
-    *)
-        test -d "$_target" && test ! -e "$_target/.incomplete"
-        case $? in
-        0) LATEST_TARGET="$_target" ;;
-        esac
-        ;;
-    esac
-    ;;
-esac
+    if [ -n "$_target" ] && [ -d "$_target" ] && [ ! -e "$_target/.incomplete" ]; then
+        LATEST_TARGET="$_target"
+    fi
+fi
 
-test "$SNAP_TOTAL" -gt 0
-case $? in
-0) ;;
-*)
+if [ "$SNAP_TOTAL" -le 0 ]; then
     Log error "No complete snapshots found under $BACKUP_ROOT."
     exit 1
-    ;;
-esac
+fi
 
 printf "\nAvailable snapshots (newest first):\n"
-case "$SNAP_1" in
-"") ;;
-*) printf "  1) %s\n" "$SNAP_1" ;;
-esac
-case "$SNAP_2" in
-"") ;;
-*) printf "  2) %s\n" "$SNAP_2" ;;
-esac
-case "$SNAP_3" in
-"") ;;
-*) printf "  3) %s\n" "$SNAP_3" ;;
-esac
-case "$LATEST_TARGET" in
-"") ;;
-*) printf "  [Enter] -> latest (%s)\n" "$LATEST_TARGET" ;;
-esac
+[ -n "$SNAP_1" ] && printf "  1) %s\n" "$SNAP_1"
+[ -n "$SNAP_2" ] && printf "  2) %s\n" "$SNAP_2"
+[ -n "$SNAP_3" ] && printf "  3) %s\n" "$SNAP_3"
+[ -n "$LATEST_TARGET" ] && printf "  [Enter] -> latest (%s)\n" "$LATEST_TARGET"
 
 printf "Select [1-3, Enter for latest]: "
 read -r _sel_choice
@@ -136,45 +88,33 @@ case "$_sel_choice" in
     ;;
 esac
 
-case "$SNAP_DIR" in
-"")
+if [ -z "$SNAP_DIR" ]; then
     Log error "Selected snapshot or valid 'latest' target is not available."
     exit 1
-    ;;
-esac
+fi
 
-test ! -e "$SNAP_DIR/.incomplete"
-case $? in
-0) ;;
-*)
+if [ -e "$SNAP_DIR/.incomplete" ]; then
     Log error "Target snapshot is marked incomplete: $SNAP_DIR"
     exit 1
-    ;;
-esac
+fi
 
 ROOT_SRC_DIR="$SNAP_DIR/root"
 BOOT_SRC_DIR="$SNAP_DIR/boot"
 
-test -d "$ROOT_SRC_DIR" && test -d "$BOOT_SRC_DIR"
-case $? in
-0) Log ok "Selected snapshot: $SNAP_DIR" ;;
-*)
+if [ ! -d "$ROOT_SRC_DIR" ] || [ ! -d "$BOOT_SRC_DIR" ]; then
     Log error "Missing root/ or boot/ subdirectory in: $SNAP_DIR"
     exit 1
-    ;;
-esac
+fi
+Log ok "Selected snapshot: $SNAP_DIR"
 
 Log warn "Restore will overwrite / and /boot from: $SNAP_DIR"
 printf "Type 'yes' to continue: "
 read -r _confirm
 
-case "$_confirm" in
-yes) ;;
-*)
+if [ "$_confirm" != "yes" ]; then
     Log error "Restore cancelled by user."
     exit 1
-    ;;
-esac
+fi
 
 Log info "Restoring root filesystem (/) from $ROOT_SRC_DIR..."
 rm -f /etc/.resolv.conf.* 2>/dev/null || true
@@ -195,24 +135,14 @@ rsync $RSYNC_RESTORE_OPTS --one-file-system \
 
 case $? in
 0 | 24)
-    test -L /etc/resolv.conf
-    case $? in
-    0)
+    if [ -L /etc/resolv.conf ]; then
         Log warn "/etc/resolv.conf is a symlink; skipping."
-        ;;
-    *)
-        test -L "$ROOT_SRC_DIR/etc/resolv.conf" || test -f "$ROOT_SRC_DIR/etc/resolv.conf"
-        case $? in
-        0)
-            rm -f /etc/resolv.conf 2>/dev/null || true
-            cp -a "$ROOT_SRC_DIR/etc/resolv.conf" /etc/resolv.conf
-            ;;
-        *)
-            Log warn "No resolv.conf found in snapshot; skipping."
-            ;;
-        esac
-        ;;
-    esac
+    elif [ -L "$ROOT_SRC_DIR/etc/resolv.conf" ] || [ -f "$ROOT_SRC_DIR/etc/resolv.conf" ]; then
+        rm -f /etc/resolv.conf 2>/dev/null || true
+        cp -a "$ROOT_SRC_DIR/etc/resolv.conf" /etc/resolv.conf
+    else
+        Log warn "No resolv.conf found in snapshot; skipping."
+    fi
     Log ok "Root filesystem restored."
     ;;
 *)

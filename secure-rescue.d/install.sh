@@ -3,10 +3,7 @@
 
 SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 for common_script in "$SCRIPT_DIR"/common/*.sh; do
-    test -f "$common_script"
-    case $? in
-    0) . "$common_script" ;;
-    esac
+    test -f "$common_script" && . "$common_script"
 done
 
 INSTALL_DIR="/boot/scripts"
@@ -14,74 +11,46 @@ SCRIPTS_LIST="common rescue-restore.sh restore-system.sh setup-archiso-rescue.sh
 REQUIRED_TOOLS="findmnt"
 
 Log info "Checking root privileges..."
-test "$(id -u)" -eq 0
-case $? in
-0) ;;
-*)
+if [ "$(id -u)" -ne 0 ]; then
     Log error "Run as root (e.g. sudo $0)"
     exit 1
-    ;;
-esac
+fi
 
 Log info "Checking required tools..."
-tools_required "$REQUIRED_TOOLS"
-case $? in
-0) ;;
-*)
+tools_required "$REQUIRED_TOOLS" || {
     Log error "Missing required tools: $REQUIRED_TOOLS"
     exit 1
-    ;;
-esac
+}
 
 Log info "Checking /boot mountpoint..."
-findmnt -rn -M /boot >/dev/null 2>&1
-case $? in
-0) ;;
-*)
+findmnt -rn -M /boot >/dev/null 2>&1 || {
     Log error "/boot is not mounted; aborting."
     exit 1
-    ;;
-esac
+}
 
 Log info "Verifying sources in $SCRIPT_DIR..."
 for _item in $SCRIPTS_LIST; do
-    test -e "$SCRIPT_DIR/$_item"
-    case $? in
-    0) ;;
-    *)
+    if [ ! -e "$SCRIPT_DIR/$_item" ]; then
         Log error "Missing source: $SCRIPT_DIR/$_item"
         exit 1
-        ;;
-    esac
+    fi
 done
 Log ok "All sources verified."
 
 Log info "Creating target directory $INSTALL_DIR..."
-mkdir -p "$INSTALL_DIR"
-case $? in
-0) ;;
-*)
+mkdir -p "$INSTALL_DIR" || {
     Log error "Failed to create target directory $INSTALL_DIR"
     exit 1
-    ;;
-esac
+}
 
 for _item in $SCRIPTS_LIST; do
     Log info "Installing $_item to $INSTALL_DIR..."
-    cp -fR "$SCRIPT_DIR/$_item" "$INSTALL_DIR/$_item"
-    case $? in
-    0)
-        test -f "$INSTALL_DIR/$_item"
-        case $? in
-        0) chmod 0755 "$INSTALL_DIR/$_item" 2>/dev/null || true ;;
-        esac
-        Log ok "Installed $INSTALL_DIR/$_item"
-        ;;
-    *)
+    cp -fR "$SCRIPT_DIR/$_item" "$INSTALL_DIR/$_item" || {
         Log error "Failed to copy $_item to $INSTALL_DIR"
         exit 1
-        ;;
-    esac
+    }
+    test -f "$INSTALL_DIR/$_item" && chmod 0755 "$INSTALL_DIR/$_item" 2>/dev/null || true
+    Log ok "Installed $INSTALL_DIR/$_item"
 done
 
 Log ok "All scripts installed in $INSTALL_DIR."
