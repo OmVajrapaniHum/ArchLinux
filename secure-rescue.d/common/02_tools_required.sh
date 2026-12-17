@@ -1,11 +1,11 @@
 #!/bin/sh
 
-# Verify required commands and install missing Arch packages on demand
+# Verify required commands and install missing Arch packages on demand.
 tools_required() {
     for _tool in $1; do
         command -v "$_tool" >/dev/null 2>&1 && continue
 
-        # Map commands to their Arch package names when they differ from the binary
+        # Map commands to Arch package names where binary and package names differ.
         case "$_tool" in
         sha256sum | mktemp) _pkg="coreutils" ;;
         awk) _pkg="gawk" ;;
@@ -20,7 +20,7 @@ tools_required() {
             return 1
         }
 
-        # Catch package mismatches where the package installed but the expected binary is absent
+        # Catch package mismatches where install succeeded without providing the command.
         if ! command -v "$_tool" >/dev/null 2>&1; then
             Log error "Still missing after $_pkg: $_tool"
             return 1

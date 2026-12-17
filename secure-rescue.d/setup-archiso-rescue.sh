@@ -17,7 +17,7 @@ REQUIRED_TOOLS="curl sha256sum blkid findmnt mount umount awk mktemp"
 WORK_DIR=""
 MOUNT_TMP=""
 
-# Clean up loop mounts and temporary files regardless of exit path
+# Clean up loop mounts and temporary files regardless of exit path.
 # shellcheck disable=SC2329
 cleanup() {
     [ -n "$MOUNT_TMP" ] && {
@@ -32,6 +32,8 @@ trap cleanup EXIT INT TERM
 Required root || exit 1
 Required tools "$REQUIRED_TOOLS" || exit 1
 
+# --- Boot partition metadata and staging directories ---
+
 Log info "Checking /boot UUID and fs..."
 BOOT_UUID="$(findmnt -no UUID /boot || true)"
 [ -n "$BOOT_UUID" ] || {
@@ -40,7 +42,7 @@ BOOT_UUID="$(findmnt -no UUID /boot || true)"
 }
 
 BOOT_FSTYPE="$(findmnt -no FSTYPE /boot || true)"
-# Paths in systemd-boot entries are relative to the ESP when /boot itself is vfat
+# Paths in systemd-boot entries are relative to the ESP when /boot itself is vfat.
 case "$BOOT_FSTYPE" in
 vfat) PATH_PREFIX="" ;;
 *) PATH_PREFIX="/boot" ;;
@@ -59,6 +61,8 @@ mkdir -p "$TARGET_DIR" "$MOUNT_TMP" || {
     exit 1
 }
 
+# --- Checksum lookup and ISO download ---
+
 Log info "Fetching $SUMS_NAME..."
 curl -fsSL --retry 3 -o "$WORK_DIR/$SUMS_NAME" "$MIRROR_BASE/$SUMS_NAME" || {
     Log error "Fetch failed: $SUMS_NAME"
@@ -76,17 +80,19 @@ _need_download="yes"
 LOCAL_HASH=""
 [ ! -f "$LOCAL_ISO" ] && Log warn "No local ISO; download needed."
 [ -f "$LOCAL_ISO" ] && Log info "Checking local ISO hash..."
-# Comparing SHA-256 avoids clock skew and unreliable Last-Modified headers on mirrors
+# Comparing SHA-256 avoids clock skew and unreliable Last-Modified headers on mirrors.
 [ -f "$LOCAL_ISO" ] && LOCAL_HASH="$(sha256sum "$LOCAL_ISO" | awk '{ print $1 }')"
 [ -f "$LOCAL_ISO" ] && [ "$LOCAL_HASH" = "$EXPECTED_HASH" ] && {
     Log ok "ISO up to date; skipping download."
     _need_download="no"
 }
-[ -f "$LOCAL_ISO" ] && [ "$LOCAL_HASH" != "$EXPECTED_HASH" ] && Log warn "ISO hash mismatch; download needed."
+[ -f "$LOCAL_ISO" ] && [ "$LOCAL_HASH" != "$EXPECTED_HASH" ] && {
+    Log warn "ISO hash mismatch; download needed."
+}
 
 [ "$_need_download" = "yes" ] && {
     CURL_PROGRESS_OPTS="-sS"
-    # Show progress bar only on interactive terminals to keep logs clean
+    # Show progress bar only on interactive terminals to keep logs clean.
     test -t 1 && CURL_PROGRESS_OPTS="--progress-bar"
 
     Log info "Downloading $ISO_NAME..."
@@ -97,7 +103,8 @@ LOCAL_HASH=""
     Log ok "Downloaded $ISO_NAME."
 
     Log info "Verifying SHA-256..."
-    printf "%s  %s\n" "$EXPECTED_HASH" "$WORK_DIR/$ISO_NAME" | sha256sum -c - >/dev/null 2>&1 || {
+    printf "%s  %s\n" "$EXPECTED_HASH" "$WORK_DIR/$ISO_NAME" | sha256sum -c - \
+        >/dev/null 2>&1 || {
         Log error "SHA-256 mismatch: $ISO_NAME"
         exit 1
     }
@@ -111,8 +118,10 @@ LOCAL_HASH=""
     Log ok "Installed $LOCAL_ISO."
 }
 
+# --- Kernel/initramfs extraction and bootloader entry ---
+
 Log info "Reading ISO label..."
-# Required for the archisolabel kernel parameter in the bootloader entry
+# Required for the archisolabel kernel parameter in the bootloader entry.
 ISO_LABEL="$(blkid -s LABEL -o value "$LOCAL_ISO" || true)"
 [ -n "$ISO_LABEL" ] || {
     Log error "Missing LABEL on $LOCAL_ISO."
@@ -126,7 +135,7 @@ mount -o loop,ro "$LOCAL_ISO" "$MOUNT_TMP" || {
     exit 1
 }
 
-# Stage kernel and initramfs outside the ISO so systemd-boot can load them directly
+# Stage kernel and initramfs outside the ISO so systemd-boot can load them directly.
 for _img_name in vmlinuz-linux initramfs-linux.img; do
     Log info "Copying $_img_name..."
     cp -f "$MOUNT_TMP/arch/boot/x86_64/$_img_name" "$TARGET_DIR/$_img_name" || {

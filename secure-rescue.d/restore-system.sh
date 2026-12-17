@@ -9,12 +9,15 @@ done
 BACKUP_ROOT="/home/data/backups"
 MAX_SNAPSHOTS=3
 LATEST_LINK="$BACKUP_ROOT/latest"
-# Preserve ACLs/xattrs/hardlinks without updating directory mtimes on restore
+SNAP_NAME_GLOB='[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]_[0-9][0-9][0-9][0-9][0-9][0-9]'
+# Preserve ACLs/xattrs/hardlinks without updating directory mtimes on restore.
 RSYNC_RESTORE_OPTS="-aAXH --stats -h --delete --omit-dir-times"
 REQUIRED_TOOLS="rsync findmnt"
 
 Required root || exit 1
 Required tools "$REQUIRED_TOOLS" || exit 1
+
+# --- Backup discovery and snapshot selection ---
 
 Log info "Checking $BACKUP_ROOT..."
 test -d "$BACKUP_ROOT" || {
@@ -27,7 +30,7 @@ SNAP_2=""
 SNAP_3=""
 SNAP_TOTAL=0
 
-# Collect up to MAX_SNAPSHOTS newest valid snapshots, skipping interrupted runs
+# Collect up to MAX_SNAPSHOTS newest valid snapshots, skipping interrupted runs.
 while IFS= read -r _snap_path; do
     [ -z "$_snap_path" ] && continue
     [ -e "$_snap_path/.incomplete" ] && {
@@ -44,14 +47,17 @@ while IFS= read -r _snap_path; do
 
     [ "$SNAP_TOTAL" -ge "$MAX_SNAPSHOTS" ] && break
 done <<EOF
-$(find "$BACKUP_ROOT" -mindepth 1 -maxdepth 1 -type d -name '[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]_[0-9][0-9][0-9][0-9][0-9][0-9]' 2>/dev/null | sort -r)
+$(find "$BACKUP_ROOT" -mindepth 1 -maxdepth 1 -type d -name "$SNAP_NAME_GLOB" \
+    2>/dev/null | sort -r)
 EOF
 
 LATEST_TARGET=""
 _target=""
-# Resolve latest symlink only if it points to a complete existing snapshot
+# Resolve latest symlink only if it points to a complete existing snapshot.
 [ -L "$LATEST_LINK" ] && _target="$(readlink -f "$LATEST_LINK" 2>/dev/null || true)"
-[ -n "$_target" ] && [ -d "$_target" ] && [ ! -e "$_target/.incomplete" ] && LATEST_TARGET="$_target"
+[ -n "$_target" ] && [ -d "$_target" ] && [ ! -e "$_target/.incomplete" ] && {
+    LATEST_TARGET="$_target"
+}
 
 [ "$SNAP_TOTAL" -le 0 ] && {
     Log error "No complete snapshots in $BACKUP_ROOT."
@@ -97,6 +103,8 @@ BOOT_SRC_DIR="$SNAP_DIR/boot"
 }
 Log ok "Snapshot: $SNAP_DIR"
 
+# --- Confirmation and filesystem restoration ---
+
 Log warn "Will overwrite / and /boot from: $SNAP_DIR"
 printf "Type 'yes' to continue: "
 read -r _confirm
@@ -107,10 +115,10 @@ read -r _confirm
 }
 
 Log info "Restoring / from $ROOT_SRC_DIR..."
-# Remove stale temporary resolv.conf files left by network/DNS tools
+# Remove stale temporary resolv.conf files left by network/DNS tools.
 rm -f /etc/.resolv.conf.* 2>/dev/null || true
 
-# Exclude runtime/virtual mounts, backup storage, and resolv.conf to keep DNS/mounts intact
+# Exclude runtime/virtual mounts, backup storage, and resolv.conf to keep DNS/mounts intact.
 rsync $RSYNC_RESTORE_OPTS --one-file-system \
     --exclude="/dev/*" \
     --exclude="/proc/*" \
@@ -127,14 +135,18 @@ rsync $RSYNC_RESTORE_OPTS --one-file-system \
 
 case $? in
 0 | 24)
-    # Exit code 24 (vanished source files) is benign on live/runtime trees
+    # Exit code 24 (vanished source files) is benign on live/runtime trees.
     [ -L /etc/resolv.conf ] && Log warn "/etc/resolv.conf is symlink; skipped."
-    # Restore non-symlink resolv.conf manually since it was excluded from rsync
-    [ ! -L /etc/resolv.conf ] && { [ -L "$ROOT_SRC_DIR/etc/resolv.conf" ] || [ -f "$ROOT_SRC_DIR/etc/resolv.conf" ]; } && {
+    # Restore non-symlink resolv.conf manually since it was excluded from rsync.
+    [ ! -L /etc/resolv.conf ] && {
+        [ -L "$ROOT_SRC_DIR/etc/resolv.conf" ] || [ -f "$ROOT_SRC_DIR/etc/resolv.conf" ]
+    } && {
         rm -f /etc/resolv.conf 2>/dev/null || true
         cp -a "$ROOT_SRC_DIR/etc/resolv.conf" /etc/resolv.conf
     }
-    [ ! -L /etc/resolv.conf ] && [ ! -L "$ROOT_SRC_DIR/etc/resolv.conf" ] && [ ! -f "$ROOT_SRC_DIR/etc/resolv.conf" ] && Log warn "No resolv.conf in snapshot; skipped."
+    [ ! -L /etc/resolv.conf ] && [ ! -L "$ROOT_SRC_DIR/etc/resolv.conf" ] && \
+        [ ! -f "$ROOT_SRC_DIR/etc/resolv.conf" ] && \
+        Log warn "No resolv.conf in snapshot; skipped."
     Log ok "Restored /."
     ;;
 *)
@@ -144,7 +156,7 @@ case $? in
 esac
 
 Log info "Restoring /boot from $BOOT_SRC_DIR..."
-# Use basic flags without archive/xattr options that vfat (/boot) does not support
+# Omit archive/xattr options for vfat (/boot) compatibility.
 rsync -rt --stats -h "$BOOT_SRC_DIR/" /boot/
 case $? in
 0 | 24) Log ok "Restored /boot." ;;
