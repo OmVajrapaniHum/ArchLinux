@@ -22,35 +22,33 @@ ROOT_DEV=""
 BOOT_DEV=""
 DATA_DEV=""
 
-PromptDevice "ROOT" "/dev/nvme0n1p2 or nvme0n1p2" "ROOT_DEV" "newline" || {
-    Log error "$ERR_MSG"
-    exit 1
-}
+for _spec in \
+    "ROOT|/dev/sdc3 or sdc3|ROOT_DEV|newline" \
+    "BOOT|/dev/sdc1 or sdc1|BOOT_DEV|" \
+    "DATA (/home/data)|/dev/sdb1 or sdb1|DATA_DEV|"
+do
+    IFS='|'
+    # shellcheck disable=SC2086
+    set -- $_spec
+    unset IFS
 
-PromptDevice "BOOT" "/dev/nvme0n1p1 or nvme0n1p1" "BOOT_DEV" "" || {
-    Log error "$ERR_MSG"
-    exit 1
-}
+    PromptDevice "$1" "$2" "$3" "$4" || {
+        Log error "$ERR_MSG"
+        exit 1
+    }
+done
 
-PromptDevice "DATA (/home/data)" "/dev/sda1 or sda1" "DATA_DEV" "" || {
-    Log error "$ERR_MSG"
-    exit 1
-}
+for _pair in "$ROOT_DEV:$TARGET_ROOT" "$BOOT_DEV:$TARGET_BOOT" "$DATA_DEV:$TARGET_DATA"; do
+    IFS=':'
+    # shellcheck disable=SC2086
+    set -- $_pair
+    unset IFS
 
-MountTarget "$ROOT_DEV" "$TARGET_ROOT" || {
-    Log error "$ERR_MSG"
-    exit 1
-}
-
-MountTarget "$BOOT_DEV" "$TARGET_BOOT" || {
-    Log error "$ERR_MSG"
-    exit 1
-}
-
-MountTarget "$DATA_DEV" "$TARGET_DATA" || {
-    Log error "$ERR_MSG"
-    exit 1
-}
+    MountTarget "$1" "$2" || {
+        Log error "$ERR_MSG"
+        exit 1
+    }
+done
 
 Log info "Checking $TARGET_ROOT$RESTORE_SCRIPT_REL..."
 [ -f "$TARGET_ROOT$RESTORE_SCRIPT_REL" ] || {

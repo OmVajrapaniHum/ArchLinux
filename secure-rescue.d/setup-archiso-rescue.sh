@@ -123,18 +123,15 @@ mount -o loop,ro "$LOCAL_ISO" "$MOUNT_TMP" || {
     exit 1
 }
 
-Log info "Copying vmlinuz-linux..."
-cp -f "$MOUNT_TMP/arch/boot/x86_64/vmlinuz-linux" "$TARGET_DIR/vmlinuz-linux" || {
-    Log error "Copy failed: vmlinuz-linux"
-    exit 1
-}
-
-Log info "Copying initramfs-linux.img..."
-cp -f "$MOUNT_TMP/arch/boot/x86_64/initramfs-linux.img" "$TARGET_DIR/initramfs-linux.img" || {
-    Log error "Copy failed: initramfs-linux.img"
-    exit 1
-}
+for _img_name in vmlinuz-linux initramfs-linux.img; do
+    Log info "Copying $_img_name..."
+    cp -f "$MOUNT_TMP/arch/boot/x86_64/$_img_name" "$TARGET_DIR/$_img_name" || {
+        Log error "Copy failed: $_img_name"
+        exit 1
+    }
+done
 Log ok "Kernel & initramfs updated."
+
 
 Log info "Unmounting ISO..."
 umount "$MOUNT_TMP" 2>/dev/null || true
