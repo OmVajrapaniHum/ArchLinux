@@ -1,8 +1,10 @@
 #!/bin/sh
 
+# Shared status variables for sourced helpers and sub-operations
 export ERR_MSG=""
 export EXIT_CODE=0
 
+# Shared tool lists populated across helper and main scripts
 export REQUIRED_TOOLS
 export REMAINING_TOOLS
 

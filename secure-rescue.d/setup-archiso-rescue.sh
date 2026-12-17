@@ -17,6 +17,7 @@ REQUIRED_TOOLS="curl sha256sum blkid findmnt mount umount awk mktemp"
 WORK_DIR=""
 MOUNT_TMP=""
 
+# Clean up loop mounts and temporary files regardless of exit path
 # shellcheck disable=SC2329
 cleanup() {
     [ -n "$MOUNT_TMP" ] && {
@@ -85,6 +86,7 @@ LOCAL_HASH=""
 
 [ "$_need_download" = "yes" ] && {
     CURL_PROGRESS_OPTS="-sS"
+    # Show progress bar only on interactive terminals to keep logs clean
     test -t 1 && CURL_PROGRESS_OPTS="--progress-bar"
 
     Log info "Downloading $ISO_NAME..."
@@ -110,6 +112,7 @@ LOCAL_HASH=""
 }
 
 Log info "Reading ISO label..."
+# Required for the archisolabel kernel parameter in the bootloader entry
 ISO_LABEL="$(blkid -s LABEL -o value "$LOCAL_ISO" || true)"
 [ -n "$ISO_LABEL" ] || {
     Log error "Missing LABEL on $LOCAL_ISO."
@@ -123,6 +126,7 @@ mount -o loop,ro "$LOCAL_ISO" "$MOUNT_TMP" || {
     exit 1
 }
 
+# Stage kernel and initramfs outside the ISO so systemd-boot can load them directly
 for _img_name in vmlinuz-linux initramfs-linux.img; do
     Log info "Copying $_img_name..."
     cp -f "$MOUNT_TMP/arch/boot/x86_64/$_img_name" "$TARGET_DIR/$_img_name" || {
@@ -131,7 +135,6 @@ for _img_name in vmlinuz-linux initramfs-linux.img; do
     }
 done
 Log ok "Kernel & initramfs updated."
-
 
 Log info "Unmounting ISO..."
 umount "$MOUNT_TMP" 2>/dev/null || true

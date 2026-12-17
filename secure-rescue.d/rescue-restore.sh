@@ -9,6 +9,7 @@ done
 TARGET_ROOT="/mnt"
 TARGET_BOOT="/mnt/boot"
 TARGET_DATA="/mnt/home/data"
+# Path inside the chroot where install.sh deploys the maintenance scripts
 RESTORE_SCRIPT_REL="/boot/scripts/restore-system.sh"
 REQUIRED_TOOLS="lsblk findmnt mount umount arch-chroot"
 
@@ -22,6 +23,7 @@ ROOT_DEV=""
 BOOT_DEV=""
 DATA_DEV=""
 
+# Collect target block devices interactively before assembling the mount tree
 for _spec in \
     "ROOT|/dev/sdc3 or sdc3|ROOT_DEV|newline" \
     "BOOT|/dev/sdc1 or sdc1|BOOT_DEV|" \
@@ -38,6 +40,7 @@ do
     }
 done
 
+# Mount root first so /mnt/boot and /mnt/home/data sit under the target tree
 for _pair in "$ROOT_DEV:$TARGET_ROOT" "$BOOT_DEV:$TARGET_BOOT" "$DATA_DEV:$TARGET_DATA"; do
     IFS=':'
     # shellcheck disable=SC2086
@@ -57,6 +60,7 @@ Log info "Checking $TARGET_ROOT$RESTORE_SCRIPT_REL..."
 }
 Log ok "Restore script found."
 
+# Run inside chroot so restore-system.sh operates against the mounted target paths
 Log info "Running restore in chroot ($TARGET_ROOT)..."
 arch-chroot "$TARGET_ROOT" sh "$RESTORE_SCRIPT_REL" || {
     Log error "Restore failed (non-zero exit)."

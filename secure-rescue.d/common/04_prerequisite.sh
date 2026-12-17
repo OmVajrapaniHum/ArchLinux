@@ -1,5 +1,6 @@
 #!/bin/sh
 
+# Enforce runtime preconditions before executing privileged or tool-dependent steps
 Required() {
     case "$1" in
     root)

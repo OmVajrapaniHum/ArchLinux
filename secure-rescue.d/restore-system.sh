@@ -9,6 +9,7 @@ done
 BACKUP_ROOT="/home/data/backups"
 MAX_SNAPSHOTS=3
 LATEST_LINK="$BACKUP_ROOT/latest"
+# Preserve ACLs/xattrs/hardlinks without updating directory mtimes on restore
 RSYNC_RESTORE_OPTS="-aAXH --stats -h --delete --omit-dir-times"
 REQUIRED_TOOLS="rsync findmnt"
 
@@ -26,6 +27,7 @@ SNAP_2=""
 SNAP_3=""
 SNAP_TOTAL=0
 
+# Collect up to MAX_SNAPSHOTS newest valid snapshots, skipping interrupted runs
 while IFS= read -r _snap_path; do
     [ -z "$_snap_path" ] && continue
     [ -e "$_snap_path/.incomplete" ] && {
@@ -47,6 +49,7 @@ EOF
 
 LATEST_TARGET=""
 _target=""
+# Resolve latest symlink only if it points to a complete existing snapshot
 [ -L "$LATEST_LINK" ] && _target="$(readlink -f "$LATEST_LINK" 2>/dev/null || true)"
 [ -n "$_target" ] && [ -d "$_target" ] && [ ! -e "$_target/.incomplete" ] && LATEST_TARGET="$_target"
 
@@ -104,8 +107,10 @@ read -r _confirm
 }
 
 Log info "Restoring / from $ROOT_SRC_DIR..."
+# Remove stale temporary resolv.conf files left by network/DNS tools
 rm -f /etc/.resolv.conf.* 2>/dev/null || true
 
+# Exclude runtime/virtual mounts, backup storage, and resolv.conf to keep DNS/mounts intact
 rsync $RSYNC_RESTORE_OPTS --one-file-system \
     --exclude="/dev/*" \
     --exclude="/proc/*" \
@@ -122,7 +127,9 @@ rsync $RSYNC_RESTORE_OPTS --one-file-system \
 
 case $? in
 0 | 24)
+    # Exit code 24 (vanished source files) is benign on live/runtime trees
     [ -L /etc/resolv.conf ] && Log warn "/etc/resolv.conf is symlink; skipped."
+    # Restore non-symlink resolv.conf manually since it was excluded from rsync
     [ ! -L /etc/resolv.conf ] && { [ -L "$ROOT_SRC_DIR/etc/resolv.conf" ] || [ -f "$ROOT_SRC_DIR/etc/resolv.conf" ]; } && {
         rm -f /etc/resolv.conf 2>/dev/null || true
         cp -a "$ROOT_SRC_DIR/etc/resolv.conf" /etc/resolv.conf
@@ -137,6 +144,7 @@ case $? in
 esac
 
 Log info "Restoring /boot from $BOOT_SRC_DIR..."
+# Use basic flags without archive/xattr options that vfat (/boot) does not support
 rsync -rt --stats -h "$BOOT_SRC_DIR/" /boot/
 case $? in
 0 | 24) Log ok "Restored /boot." ;;

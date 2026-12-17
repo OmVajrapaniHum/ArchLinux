@@ -1,5 +1,6 @@
 #!/bin/sh
 
+# Print formatted status lines; errors go to stderr for log separation
 Log() {
     case "$1" in
     info) printf '%b[ INFO ]%b %s\n' "$WHITE_BOLD" "$RESET" "$2" ;;

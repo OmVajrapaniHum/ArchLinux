@@ -1,6 +1,7 @@
 #!/bin/sh
 # shellcheck disable=SC2034
 
+# Prompt for a block device path and assign it to the caller's target variable name
 PromptDevice() {
     # $1 = Label, $2 = Beispiel, $3 = Zielvariable, $4 = "newline" oder ""
 
@@ -9,6 +10,7 @@ PromptDevice() {
     printf "Enter %s partition (e.g. %s): " "$1" "$2"
     read -r _pd_input
 
+    # Accept either full /dev paths or bare device names like sdc3
     case "$_pd_input" in
     "")
         ERR_MSG="$1 partition required."
@@ -25,10 +27,12 @@ PromptDevice() {
         return 1
     fi
 
+    # Indirect assignment to support dynamic variable names passed in $3
     eval "$3=\$_pd_dev"
     return 0
 }
 
+# Create mountpoint if needed and mount the block device idempotently
 MountTarget() {
     # $1 = Quell-Device, $2 = Ziel-Mountpoint
 
@@ -39,6 +43,7 @@ MountTarget() {
         return 1
     }
 
+    # Avoid failing if the rescue/target mountpoint is already active
     if findmnt -rn -M "$2" >/dev/null 2>&1; then
         Log warn "$2 already mounted; skipped."
         return 0
