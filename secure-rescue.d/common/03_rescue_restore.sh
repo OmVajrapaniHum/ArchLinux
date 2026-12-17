@@ -2,52 +2,33 @@
 # shellcheck disable=SC2034
 
 PromptDevice() {
-    # Erwartet:
-    #   $1 = Label (z. B. "ROOT", "BOOT", "DATA (/home/data)")
-    #   $2 = Beispiel (z. B. "/dev/nvme0n1p2 or nvme0n1p2")
-    #   $3 = Name der Zielvariable (z. B. "ROOT_DEV")
-    #   $4 = Führender Umbruch ("newline" oder "")
-    # Setzt bei Erfolg: genannte Variable ($3)
-    # Setzt bei Fehler: ERR_MSG, EXIT_CODE
+    # $1 = Label, $2 = Beispiel, $3 = Zielvariable, $4 = "newline" oder ""
 
-    _PD_LABEL="$1"
-    _PD_EXAMPLE="$2"
-    _PD_TARGET="$3"
-    _PD_NEWLINE="$4"
-    _PD_INPUT=""
-    _PD_DEV=""
-
-    case "$_PD_NEWLINE" in
-    newline)
-        printf "\n"
-        ;;
+    case "$4" in
+    newline) printf "\n" ;;
     esac
 
-    printf "Enter %s partition (e.g. %s): " "$_PD_LABEL" "$_PD_EXAMPLE"
-    read -r _PD_INPUT
+    printf "Enter %s partition (e.g. %s): " "$1" "$2"
+    read -r _pd_input
 
-    case "$_PD_INPUT" in
+    case "$_pd_input" in
     "")
-        ERR_MSG="$_PD_LABEL partition is required."
+        ERR_MSG="$1 partition is required."
         EXIT_CODE=1
         return 1
         ;;
-    /dev/*)
-        _PD_DEV="$_PD_INPUT"
-        ;;
-    *)
-        _PD_DEV="/dev/$_PD_INPUT"
-        ;;
+    /dev/*) _pd_dev="$_pd_input" ;;
+    *) _pd_dev="/dev/$_pd_input" ;;
     esac
 
-    test -b "$_PD_DEV"
+    test -b "$_pd_dev"
     case $? in
     0)
-        eval "$_PD_TARGET=\$_PD_DEV"
+        eval "$3=\$_pd_dev"
         return 0
         ;;
     *)
-        ERR_MSG="Block device does not exist: $_PD_DEV"
+        ERR_MSG="Block device does not exist: $_pd_dev"
         EXIT_CODE=1
         return 1
         ;;
@@ -55,33 +36,35 @@ PromptDevice() {
 }
 
 MountTarget() {
-    # Erwartet:
-    #   $1 = Quell-Device (z. B. "$ROOT_DEV")
-    #   $2 = Ziel-Mountpoint (z. B. "$TARGET_ROOT")
-    # Setzt bei Fehler: ERR_MSG, EXIT_CODE
+    # $1 = Quell-Device, $2 = Ziel-Mountpoint
 
-    _MT_SRC="$1"
-    _MT_DST="$2"
+    log_info "Mounting $1 on $2..."
+    mkdir -p "$2"
+    case $? in
+    0) ;;
+    *)
+        ERR_MSG="Failed to create mountpoint $2"
+        EXIT_CODE=1
+        return 1
+        ;;
+    esac
 
-    log_info "Mounting $_MT_SRC on $_MT_DST..."
-    mkdir -p "$_MT_DST"
-
-    findmnt -rn -M "$_MT_DST" >/dev/null 2>&1
+    findmnt -rn -M "$2" >/dev/null 2>&1
     case $? in
     0)
-        log_warn "$_MT_DST is already mounted; skipping mount."
+        log_warn "$2 is already mounted; skipping mount."
         return 0
         ;;
     esac
 
-    mount "$_MT_SRC" "$_MT_DST"
+    mount "$1" "$2"
     case $? in
     0)
-        log_ok "Mounted $_MT_SRC on $_MT_DST."
+        log_ok "Mounted $1 on $2."
         return 0
         ;;
     *)
-        ERR_MSG="Failed to mount $_MT_SRC on $_MT_DST"
+        ERR_MSG="Failed to mount $1 on $2"
         EXIT_CODE=1
         return 1
         ;;
