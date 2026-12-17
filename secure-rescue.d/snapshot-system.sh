@@ -18,42 +18,42 @@ LATEST_LINK="$BACKUP_ROOT/latest"
 RSYNC_BASE_OPTS="-aAXH --stats -h --delete-excluded"
 REQUIRED_TOOLS="rsync findmnt"
 
-log_info "Checking root privileges..."
+Log info "Checking root privileges..."
 test "$(id -u)" -eq 0
 case $? in
 0) ;;
 *)
-    log_error "Run as root (e.g. sudo $0)"
+    Log error "Run as root (e.g. sudo $0)"
     exit 1
     ;;
 esac
 
-log_info "Checking required tools..."
+Log info "Checking required tools..."
 tools_required "$REQUIRED_TOOLS"
 case $? in
 0) ;;
 *)
-    log_error "Missing required tools: $REQUIRED_TOOLS"
+    Log error "Missing required tools: $REQUIRED_TOOLS"
     exit 1
     ;;
 esac
 
-log_info "Checking target mountpoint /home/data..."
+Log info "Checking target mountpoint /home/data..."
 findmnt -rn -M /home/data >/dev/null 2>&1
 case $? in
 0) ;;
 *)
-    log_error "Target mountpoint /home/data is not mounted; aborting."
+    Log error "Target mountpoint /home/data is not mounted; aborting."
     exit 1
     ;;
 esac
 
-log_info "Creating target directories for snapshot $STAMP..."
+Log info "Creating target directories for snapshot $STAMP..."
 mkdir -p "$BACKUP_ROOT" "$DEST_DIR/root" "$DEST_DIR/boot"
 case $? in
 0) : >"$INCOMPLETE_MARKER" ;;
 *)
-    log_error "Failed to create backup directory $DEST_DIR"
+    Log error "Failed to create backup directory $DEST_DIR"
     exit 1
     ;;
 esac
@@ -68,7 +68,7 @@ case $? in
     *)
         test -e "$_latest_target/.incomplete"
         case $? in
-        0) log_warn "Latest snapshot $_latest_target is incomplete; ignoring." ;;
+        0) Log warn "Latest snapshot $_latest_target is incomplete; ignoring." ;;
         *) REF_SNAP="$_latest_target" ;;
         esac
         ;;
@@ -111,7 +111,7 @@ case "$REF_SNAP" in
     ;;
 esac
 
-log_info "Backing up root filesystem (/) via rsync..."
+Log info "Backing up root filesystem (/) via rsync..."
 case "$ROOT_LINK" in
 "")
     rsync $RSYNC_BASE_OPTS --one-file-system \
@@ -141,14 +141,14 @@ case "$ROOT_LINK" in
     ;;
 esac
 case $? in
-0 | 24) log_ok "Root filesystem backed up." ;;
+0 | 24) Log ok "Root filesystem backed up." ;;
 *)
-    log_error "rsync failed while backing up /"
+    Log error "rsync failed while backing up /"
     exit 1
     ;;
 esac
 
-log_info "Backing up boot filesystem (/boot) via rsync..."
+Log info "Backing up boot filesystem (/boot) via rsync..."
 case "$BOOT_LINK" in
 "")
     rsync -rt --stats -h --delete \
@@ -162,24 +162,24 @@ case "$BOOT_LINK" in
     ;;
 esac
 case $? in
-0 | 24) log_ok "Boot filesystem backed up." ;;
+0 | 24) Log ok "Boot filesystem backed up." ;;
 *)
-    log_error "rsync failed while backing up /boot"
+    Log error "rsync failed while backing up /boot"
     exit 1
     ;;
 esac
 
-log_info "Finalizing snapshot $STAMP..."
+Log info "Finalizing snapshot $STAMP..."
 rm -f "$INCOMPLETE_MARKER"
 case $? in
 0) ;;
 *)
-    log_error "Failed to remove incomplete marker in $DEST_DIR"
+    Log error "Failed to remove incomplete marker in $DEST_DIR"
     exit 1
     ;;
 esac
 
-log_info "Checking snapshot rotation (max: $MAX_SNAPSHOTS)..."
+Log info "Checking snapshot rotation (max: $MAX_SNAPSHOTS)..."
 while true; do
     _old_snap="$(find "$BACKUP_ROOT" -mindepth 1 -maxdepth 1 -type d -name '[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]_[0-9][0-9][0-9][0-9][0-9][0-9]' 2>/dev/null | sort | head -n 1)"
     _snap_count="$(find "$BACKUP_ROOT" -mindepth 1 -maxdepth 1 -type d -name '[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]_[0-9][0-9][0-9][0-9][0-9][0-9]' 2>/dev/null | wc -l)"
@@ -194,26 +194,26 @@ while true; do
     "") break ;;
     esac
 
-    log_warn "Removing old snapshot: $_old_snap"
+    Log warn "Removing old snapshot: $_old_snap"
     rm -rf "$_old_snap"
     case $? in
     0) ;;
     *)
-        log_error "Failed to remove old snapshot $_old_snap"
+        Log error "Failed to remove old snapshot $_old_snap"
         exit 1
         ;;
     esac
 done
 
-log_info "Updating symlink 'latest'..."
+Log info "Updating symlink 'latest'..."
 ln -sfn "$DEST_DIR" "$LATEST_LINK"
 case $? in
 0) ;;
 *)
-    log_error "Failed to update symlink $LATEST_LINK"
+    Log error "Failed to update symlink $LATEST_LINK"
     exit 1
     ;;
 esac
 
-log_ok "Backup completed: $DEST_DIR"
+Log ok "Backup completed: $DEST_DIR"
 exit 0

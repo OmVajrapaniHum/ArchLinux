@@ -38,7 +38,7 @@ PromptDevice() {
 MountTarget() {
     # $1 = Quell-Device, $2 = Ziel-Mountpoint
 
-    log_info "Mounting $1 on $2..."
+    Log info "Mounting $1 on $2..."
     mkdir -p "$2"
     case $? in
     0) ;;
@@ -52,7 +52,7 @@ MountTarget() {
     findmnt -rn -M "$2" >/dev/null 2>&1
     case $? in
     0)
-        log_warn "$2 is already mounted; skipping mount."
+        Log warn "$2 is already mounted; skipping mount."
         return 0
         ;;
     esac
@@ -60,7 +60,7 @@ MountTarget() {
     mount "$1" "$2"
     case $? in
     0)
-        log_ok "Mounted $1 on $2."
+        Log ok "Mounted $1 on $2."
         return 0
         ;;
     *)
