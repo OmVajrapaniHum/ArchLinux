@@ -21,10 +21,10 @@ tools_required() {
         }
 
         # Catch package mismatches where install succeeded without providing the command.
-        if ! command -v "$_tool" >/dev/null 2>&1; then
+        command -v "$_tool" >/dev/null 2>&1 || {
             Log error "Still missing after $_pkg: $_tool"
             return 1
-        fi
+        }
 
         Log ok "$_tool ready."
     done

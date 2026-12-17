@@ -21,11 +21,11 @@ PromptDevice() {
     *) _pd_dev="/dev/$_pd_input" ;;
     esac
 
-    if [ ! -b "$_pd_dev" ]; then
+    [ -b "$_pd_dev" ] || {
         ERR_MSG="Missing block device: $_pd_dev"
         EXIT_CODE=1
         return 1
-    fi
+    }
 
     # Indirect assignment to support dynamic variable names passed in $3
     eval "$3=\$_pd_dev"
@@ -44,10 +44,10 @@ MountTarget() {
     }
 
     # Avoid failing if the rescue/target mountpoint is already active
-    if findmnt -rn -M "$2" >/dev/null 2>&1; then
+    findmnt -rn -M "$2" >/dev/null 2>&1 && {
         Log warn "$2 already mounted; skipped."
         return 0
-    fi
+    }
 
     mount "$1" "$2" || {
         ERR_MSG="Mount failed: $1 -> $2"
