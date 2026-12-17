@@ -12,17 +12,8 @@ TARGET_DATA="/mnt/home/data"
 RESTORE_SCRIPT_REL="/boot/scripts/restore-system.sh"
 REQUIRED_TOOLS="lsblk findmnt mount umount arch-chroot"
 
-Log info "Checking root privileges..."
-[ "$(id -u)" -eq 0 ] || {
-    Log error "Must run as root (e.g. sudo $0)."
-    exit 1
-}
-
-Log info "Checking required tools..."
-tools_required "$REQUIRED_TOOLS" || {
-    Log error "Missing tools: $REQUIRED_TOOLS"
-    exit 1
-}
+Required root || exit 1
+Required tools "$REQUIRED_TOOLS" || exit 1
 
 Log info "Available block devices:"
 lsblk -o NAME,SIZE,FSTYPE,FSVER,LABEL,PARTLABEL,MOUNTPOINTS

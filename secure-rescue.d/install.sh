@@ -10,17 +10,8 @@ INSTALL_DIR="/boot/scripts"
 SCRIPTS_LIST="common rescue-restore.sh restore-system.sh setup-archiso-rescue.sh snapshot-system.sh"
 REQUIRED_TOOLS="findmnt"
 
-Log info "Checking root..."
-[ "$(id -u)" -eq 0 ] || {
-    Log error "Must run as root (e.g. sudo $0)."
-    exit 1
-}
-
-Log info "Checking tools..."
-tools_required "$REQUIRED_TOOLS" || {
-    Log error "Missing tools: $REQUIRED_TOOLS"
-    exit 1
-}
+Required root || exit 1
+Required tools "$REQUIRED_TOOLS" || exit 1
 
 Log info "Checking /boot mount..."
 findmnt -rn -M /boot >/dev/null 2>&1 || {

@@ -15,17 +15,8 @@ LATEST_LINK="$BACKUP_ROOT/latest"
 RSYNC_BASE_OPTS="-aAXH --stats -h --delete-excluded"
 REQUIRED_TOOLS="rsync findmnt"
 
-Log info "Checking root..."
-[ "$(id -u)" -eq 0 ] || {
-    Log error "Must run as root (e.g. sudo $0)."
-    exit 1
-}
-
-Log info "Checking tools..."
-tools_required "$REQUIRED_TOOLS" || {
-    Log error "Missing tools: $REQUIRED_TOOLS"
-    exit 1
-}
+Required root || exit 1
+Required tools "$REQUIRED_TOOLS" || exit 1
 
 Log info "Checking /home/data mount..."
 findmnt -rn -M /home/data >/dev/null 2>&1 || {

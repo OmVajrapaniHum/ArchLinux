@@ -12,17 +12,8 @@ LATEST_LINK="$BACKUP_ROOT/latest"
 RSYNC_RESTORE_OPTS="-aAXH --stats -h --delete --omit-dir-times"
 REQUIRED_TOOLS="rsync findmnt"
 
-Log info "Checking root..."
-[ "$(id -u)" -eq 0 ] || {
-    Log error "Must run as root (e.g. sudo $0)."
-    exit 1
-}
-
-Log info "Checking tools..."
-tools_required "$REQUIRED_TOOLS" || {
-    Log error "Missing tools: $REQUIRED_TOOLS"
-    exit 1
-}
+Required root || exit 1
+Required tools "$REQUIRED_TOOLS" || exit 1
 
 Log info "Checking $BACKUP_ROOT..."
 test -d "$BACKUP_ROOT" || {

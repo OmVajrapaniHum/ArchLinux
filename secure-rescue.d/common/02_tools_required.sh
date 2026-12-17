@@ -1,3 +1,5 @@
+#!/bin/sh
+
 tools_required() {
     for _tool in $1; do
         command -v "$_tool" >/dev/null 2>&1 && continue
