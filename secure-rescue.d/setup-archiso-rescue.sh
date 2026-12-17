@@ -1,12 +1,11 @@
 #!/bin/sh
-# shellcheck disable=SC1007,SC1090,SC2319
+# shellcheck disable=SC1007,SC1090,SC2086,SC2319
+
 SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 for common_script in "$SCRIPT_DIR"/common/*.sh; do
     test -f "$common_script"
     case $? in
-    0)
-        . "$common_script"
-        ;;
+    0) . "$common_script" ;;
     esac
 done
 
@@ -16,26 +15,15 @@ SUMS_NAME="sha256sums.txt"
 TARGET_DIR="/boot/archiso"
 LOCAL_ISO="$TARGET_DIR/$ISO_NAME"
 ENTRY_FILE="/boot/loader/entries/archiso.conf"
-
 REQUIRED_TOOLS="curl sha256sum blkid findmnt mount umount awk mktemp"
-REMAINING_TOOLS=""
 
-EXIT_CODE=0
-ERR_MSG=""
 WORK_DIR=""
 MOUNT_TMP=""
-BOOT_UUID=""
-BOOT_FSTYPE=""
-PATH_PREFIX=""
-EXPECTED_HASH=""
-LOCAL_HASH=""
-ISO_LABEL=""
-CURL_PROGRESS_OPTS="-sS"
 
+# shellcheck disable=SC2329
 cleanup() {
     case "$MOUNT_TMP" in
-    "")
-        ;;
+    "") ;;
     *)
         umount "$MOUNT_TMP" 2>/dev/null || true
         rmdir "$MOUNT_TMP" 2>/dev/null || true
@@ -43,331 +31,204 @@ cleanup() {
     esac
 
     case "$WORK_DIR" in
-    "")
-        ;;
-    *)
-        rm -rf "$WORK_DIR"
-        ;;
+    "") ;;
+    *) rm -rf "$WORK_DIR" ;;
     esac
 }
 
 trap cleanup EXIT INT TERM
 
-test -t 1
+log_info "Checking root privileges..."
+test "$(id -u)" -eq 0
 case $? in
-0)
-    CURL_PROGRESS_OPTS="--progress-bar"
+0) ;;
+*)
+    log_error "Run as root (e.g. sudo $0)"
+    exit 1
     ;;
 esac
 
-STATE="CHECK_ROOT"
-while true; do
-    case "$STATE" in
+log_info "Checking required tools..."
+tools_required "$REQUIRED_TOOLS"
+case $? in
+0) ;;
+*)
+    log_error "Missing required tools: $REQUIRED_TOOLS"
+    exit 1
+    ;;
+esac
 
-    CHECK_ROOT)
-        log_info "Checking root privileges..."
-        test "$(id -u)" -eq 0
-        case $? in
-        0)
-            STATE="CHECK_TOOLS"
-            ;;
-        *)
-            ERR_MSG="Run as root (e.g. sudo $0)"
-            EXIT_CODE=1
-            STATE="ERROR"
-            ;;
-        esac
+log_info "Detecting /boot UUID and filesystem..."
+BOOT_UUID="$(findmnt -no UUID /boot || true)"
+case "$BOOT_UUID" in
+"")
+    log_error "Could not determine UUID for /boot"
+    exit 1
+    ;;
+esac
+
+BOOT_FSTYPE="$(findmnt -no FSTYPE /boot || true)"
+# Paths in systemd-boot entries are relative to the ESP when /boot itself is vfat
+case "$BOOT_FSTYPE" in
+vfat) PATH_PREFIX="" ;;
+*) PATH_PREFIX="/boot" ;;
+esac
+log_ok "Boot device ready (uuid=$BOOT_UUID, fstype=${BOOT_FSTYPE:-unknown}, prefix=${PATH_PREFIX:-/})."
+
+log_info "Preparing temporary work and mount directories..."
+WORK_DIR="$(mktemp -d /tmp/archiso_XXXXXX)"
+case $? in
+0) ;;
+*)
+    log_error "Failed to create temporary work directory"
+    exit 1
+    ;;
+esac
+
+MOUNT_TMP="$WORK_DIR/mnt"
+mkdir -p "$TARGET_DIR" "$MOUNT_TMP"
+case $? in
+0) ;;
+*)
+    log_error "Failed to create target or mount directories"
+    exit 1
+    ;;
+esac
+
+log_info "Fetching $SUMS_NAME..."
+curl -fsSL --retry 3 -o "$WORK_DIR/$SUMS_NAME" "$MIRROR_BASE/$SUMS_NAME"
+case $? in
+0) log_ok "Fetched $SUMS_NAME." ;;
+*)
+    log_error "Failed to fetch $SUMS_NAME"
+    exit 1
+    ;;
+esac
+
+EXPECTED_HASH="$(awk -v file="$ISO_NAME" '$2 == file { print $1; exit }' "$WORK_DIR/$SUMS_NAME")"
+case "$EXPECTED_HASH" in
+"")
+    log_error "No checksum entry found for $ISO_NAME in $SUMS_NAME"
+    exit 1
+    ;;
+esac
+
+_need_download="yes"
+test -f "$LOCAL_ISO"
+case $? in
+0)
+    log_info "Verifying existing local ISO checksum..."
+    # Comparing SHA-256 avoids clock skew and unreliable Last-Modified headers on mirrors
+    LOCAL_HASH="$(sha256sum "$LOCAL_ISO" | awk '{ print $1 }')"
+    case "$LOCAL_HASH" in
+    "$EXPECTED_HASH")
+        log_ok "Local ISO is up to date; skipping download."
+        _need_download="no"
         ;;
+    *) log_warn "Local ISO hash differs; download required." ;;
+    esac
+    ;;
+*) log_warn "No local ISO present; download required." ;;
+esac
 
-    CHECK_TOOLS)
-        log_info "Checking required tools..."
-        tools_required "$REQUIRED_TOOLS"
-        case $? in
-        0)
-            STATE="READ_BOOT_UUID"
-            ;;
-        *)
-            ERR_MSG="Missing required tools: $REMAINING_TOOLS"
-            EXIT_CODE=1
-            STATE="ERROR"
-            ;;
-        esac
+case "$_need_download" in
+yes)
+    CURL_PROGRESS_OPTS="-sS"
+    test -t 1
+    case $? in
+    0) CURL_PROGRESS_OPTS="--progress-bar" ;;
+    esac
+
+    log_info "Downloading $ISO_NAME..."
+    curl -fL --retry 3 $CURL_PROGRESS_OPTS -o "$WORK_DIR/$ISO_NAME" "$MIRROR_BASE/$ISO_NAME"
+    case $? in
+    0) log_ok "Downloaded $ISO_NAME." ;;
+    *)
+        log_error "Failed to download $ISO_NAME"
+        exit 1
         ;;
+    esac
 
-    READ_BOOT_UUID)
-        log_info "Detecting /boot UUID and filesystem..."
-        BOOT_UUID="$(findmnt -no UUID /boot || true)"
-        test -n "$BOOT_UUID"
-        case $? in
-        0)
-            STATE="DETECT_ESP_PREFIX"
-            ;;
-        *)
-            ERR_MSG="Could not determine UUID for /boot"
-            EXIT_CODE=1
-            STATE="ERROR"
-            ;;
-        esac
+    log_info "Verifying SHA-256 checksum for $ISO_NAME..."
+    printf "%s  %s\n" "$EXPECTED_HASH" "$WORK_DIR/$ISO_NAME" | sha256sum -c - >/dev/null 2>&1
+    case $? in
+    0) log_ok "SHA-256 checksum verified." ;;
+    *)
+        log_error "SHA-256 verification failed for $ISO_NAME"
+        exit 1
         ;;
+    esac
 
-    DETECT_ESP_PREFIX)
-        BOOT_FSTYPE="$(findmnt -no FSTYPE /boot || true)"
-        # Paths in systemd-boot entries are relative to the ESP when /boot itself is vfat
-        case "$BOOT_FSTYPE" in
-        vfat)
-            PATH_PREFIX=""
-            ;;
-        *)
-            PATH_PREFIX="/boot"
-            ;;
-        esac
-        log_ok "Boot device ready (uuid=$BOOT_UUID, fstype=${BOOT_FSTYPE:-unknown}, prefix=${PATH_PREFIX:-/})."
-        STATE="MAKE_TEMP_DIR"
+    log_info "Installing ISO to $LOCAL_ISO..."
+    cp -f "$WORK_DIR/$ISO_NAME" "$LOCAL_ISO"
+    case $? in
+    0) log_ok "Installed $LOCAL_ISO." ;;
+    *)
+        log_error "Failed to copy verified ISO to $LOCAL_ISO"
+        exit 1
         ;;
+    esac
+    ;;
+esac
 
-    MAKE_TEMP_DIR)
-        log_info "Preparing temporary work and mount directories..."
-        WORK_DIR="$(mktemp -d /tmp/archiso_fsm_XXXXXX)"
-        case $? in
-        0)
-            MOUNT_TMP="$WORK_DIR/mnt"
-            STATE="MAKE_TARGET_DIRS"
-            ;;
-        *)
-            ERR_MSG="Failed to create temporary work directory"
-            EXIT_CODE=1
-            STATE="ERROR"
-            ;;
-        esac
-        ;;
+log_info "Reading ISO volume label..."
+ISO_LABEL="$(blkid -s LABEL -o value "$LOCAL_ISO" || true)"
+case "$ISO_LABEL" in
+"")
+    log_error "Could not determine LABEL for $LOCAL_ISO"
+    exit 1
+    ;;
+esac
+log_ok "Detected ISO label: $ISO_LABEL"
 
-    MAKE_TARGET_DIRS)
-        mkdir -p "$TARGET_DIR" "$MOUNT_TMP"
-        case $? in
-        0)
-            STATE="FETCH_SUMS"
-            ;;
-        *)
-            ERR_MSG="Failed to create target or mount directories"
-            EXIT_CODE=1
-            STATE="ERROR"
-            ;;
-        esac
-        ;;
+log_info "Mounting $LOCAL_ISO on $MOUNT_TMP..."
+mount -o loop,ro "$LOCAL_ISO" "$MOUNT_TMP"
+case $? in
+0) ;;
+*)
+    log_error "Failed to loop-mount $LOCAL_ISO"
+    exit 1
+    ;;
+esac
 
-    FETCH_SUMS)
-        log_info "Fetching $SUMS_NAME..."
-        curl -fsSL --retry 3 -o "$WORK_DIR/$SUMS_NAME" "$MIRROR_BASE/$SUMS_NAME"
-        case $? in
-        0)
-            log_ok "Fetched $SUMS_NAME."
-            STATE="PARSE_HASH"
-            ;;
-        *)
-            ERR_MSG="Failed to fetch $SUMS_NAME"
-            EXIT_CODE=1
-            STATE="ERROR"
-            ;;
-        esac
-        ;;
+log_info "Copying vmlinuz-linux to $TARGET_DIR..."
+cp -f "$MOUNT_TMP/arch/boot/x86_64/vmlinuz-linux" "$TARGET_DIR/vmlinuz-linux"
+case $? in
+0) ;;
+*)
+    log_error "Failed to copy vmlinuz-linux from ISO"
+    exit 1
+    ;;
+esac
 
-    PARSE_HASH)
-        EXPECTED_HASH="$(awk -v file="$ISO_NAME" '$2 == file { print $1; exit }' "$WORK_DIR/$SUMS_NAME")"
-        test -n "$EXPECTED_HASH"
-        case $? in
-        0)
-            STATE="CHECK_LOCAL_EXISTS"
-            ;;
-        *)
-            ERR_MSG="No checksum entry found for $ISO_NAME in $SUMS_NAME"
-            EXIT_CODE=1
-            STATE="ERROR"
-            ;;
-        esac
-        ;;
+log_info "Copying initramfs-linux.img to $TARGET_DIR..."
+cp -f "$MOUNT_TMP/arch/boot/x86_64/initramfs-linux.img" "$TARGET_DIR/initramfs-linux.img"
+case $? in
+0) log_ok "Kernel and initramfs updated in $TARGET_DIR." ;;
+*)
+    log_error "Failed to copy initramfs-linux.img from ISO"
+    exit 1
+    ;;
+esac
 
-    CHECK_LOCAL_EXISTS)
-        test -f "$LOCAL_ISO"
-        case $? in
-        0)
-            STATE="COMPARE_HASH"
-            ;;
-        *)
-            log_warn "No local ISO present; download required."
-            STATE="DOWNLOAD_ISO"
-            ;;
-        esac
-        ;;
+log_info "Unmounting ISO..."
+umount "$MOUNT_TMP" 2>/dev/null || true
 
-    COMPARE_HASH)
-        log_info "Verifying existing local ISO checksum..."
-        # Comparing SHA-256 avoids clock skew and unreliable Last-Modified headers on mirrors
-        LOCAL_HASH="$(sha256sum "$LOCAL_ISO" | awk '{ print $1 }')"
-        case "$LOCAL_HASH" in
-        "$EXPECTED_HASH")
-            log_ok "Local ISO is up to date; skipping download."
-            STATE="READ_LABEL"
-            ;;
-        *)
-            log_warn "Local ISO hash differs; download required."
-            STATE="DOWNLOAD_ISO"
-            ;;
-        esac
-        ;;
-
-    DOWNLOAD_ISO)
-        log_info "Downloading $ISO_NAME..."
-        # shellcheck disable=SC2086
-        curl -fL --retry 3 $CURL_PROGRESS_OPTS -o "$WORK_DIR/$ISO_NAME" "$MIRROR_BASE/$ISO_NAME"
-        case $? in
-        0)
-            log_ok "Downloaded $ISO_NAME."
-            STATE="VERIFY_HASH"
-            ;;
-        *)
-            ERR_MSG="Failed to download $ISO_NAME"
-            EXIT_CODE=1
-            STATE="ERROR"
-            ;;
-        esac
-        ;;
-
-    VERIFY_HASH)
-        log_info "Verifying SHA-256 checksum for $ISO_NAME..."
-        printf "%s  %s\n" "$EXPECTED_HASH" "$WORK_DIR/$ISO_NAME" | sha256sum -c - >/dev/null 2>&1
-        case $? in
-        0)
-            log_ok "SHA-256 checksum verified."
-            STATE="INSTALL_ISO"
-            ;;
-        *)
-            ERR_MSG="SHA-256 verification failed for $ISO_NAME"
-            EXIT_CODE=1
-            STATE="ERROR"
-            ;;
-        esac
-        ;;
-
-    INSTALL_ISO)
-        log_info "Installing ISO to $LOCAL_ISO..."
-        cp -f "$WORK_DIR/$ISO_NAME" "$LOCAL_ISO"
-        case $? in
-        0)
-            log_ok "Installed $LOCAL_ISO."
-            STATE="READ_LABEL"
-            ;;
-        *)
-            ERR_MSG="Failed to copy verified ISO to $LOCAL_ISO"
-            EXIT_CODE=1
-            STATE="ERROR"
-            ;;
-        esac
-        ;;
-
-    READ_LABEL)
-        log_info "Reading ISO volume label..."
-        ISO_LABEL="$(blkid -s LABEL -o value "$LOCAL_ISO" || true)"
-        test -n "$ISO_LABEL"
-        case $? in
-        0)
-            log_ok "Detected ISO label: $ISO_LABEL"
-            STATE="MOUNT_ISO"
-            ;;
-        *)
-            ERR_MSG="Could not determine LABEL for $LOCAL_ISO"
-            EXIT_CODE=1
-            STATE="ERROR"
-            ;;
-        esac
-        ;;
-
-    MOUNT_ISO)
-        log_info "Mounting $LOCAL_ISO on $MOUNT_TMP..."
-        mount -o loop,ro "$LOCAL_ISO" "$MOUNT_TMP"
-        case $? in
-        0)
-            STATE="COPY_KERNEL"
-            ;;
-        *)
-            ERR_MSG="Failed to loop-mount $LOCAL_ISO"
-            EXIT_CODE=1
-            STATE="ERROR"
-            ;;
-        esac
-        ;;
-
-    COPY_KERNEL)
-        log_info "Copying vmlinuz-linux to $TARGET_DIR..."
-        cp -f "$MOUNT_TMP/arch/boot/x86_64/vmlinuz-linux" "$TARGET_DIR/vmlinuz-linux"
-        case $? in
-        0)
-            STATE="COPY_INITRAMFS"
-            ;;
-        *)
-            ERR_MSG="Failed to copy vmlinuz-linux from ISO"
-            EXIT_CODE=1
-            STATE="ERROR"
-            ;;
-        esac
-        ;;
-
-    COPY_INITRAMFS)
-        log_info "Copying initramfs-linux.img to $TARGET_DIR..."
-        cp -f "$MOUNT_TMP/arch/boot/x86_64/initramfs-linux.img" "$TARGET_DIR/initramfs-linux.img"
-        case $? in
-        0)
-            log_ok "Kernel and initramfs updated in $TARGET_DIR."
-            STATE="UNMOUNT_ISO"
-            ;;
-        *)
-            ERR_MSG="Failed to copy initramfs-linux.img from ISO"
-            EXIT_CODE=1
-            STATE="ERROR"
-            ;;
-        esac
-        ;;
-
-    UNMOUNT_ISO)
-        log_info "Unmounting ISO..."
-        umount "$MOUNT_TMP" 2>/dev/null || true
-        STATE="WRITE_ENTRY"
-        ;;
-
-    WRITE_ENTRY)
-        log_info "Writing systemd-boot entry $ENTRY_FILE..."
-        mkdir -p "$(dirname -- "$ENTRY_FILE")"
-        cat <<EOF >"$ENTRY_FILE"
+log_info "Writing systemd-boot entry $ENTRY_FILE..."
+mkdir -p "$(dirname -- "$ENTRY_FILE")"
+cat <<EOF >"$ENTRY_FILE"
 title   Arch Linux Rescue (archiso)
 linux   ${PATH_PREFIX}/archiso/vmlinuz-linux
 initrd  ${PATH_PREFIX}/archiso/initramfs-linux.img
 options archisolabel=${ISO_LABEL} img_dev=/dev/disk/by-uuid/${BOOT_UUID} img_loop=${PATH_PREFIX}/archiso/${ISO_NAME} copytoram
 EOF
-        case $? in
-        0)
-            STATE="DONE"
-            ;;
-        *)
-            ERR_MSG="Failed to write $ENTRY_FILE"
-            EXIT_CODE=1
-            STATE="ERROR"
-            ;;
-        esac
-        ;;
+case $? in
+0) ;;
+*)
+    log_error "Failed to write $ENTRY_FILE"
+    exit 1
+    ;;
+esac
 
-    ERROR)
-        log_error "$ERR_MSG"
-        STATE="CLEANUP"
-        ;;
-
-    DONE)
-        log_ok "Updated $ENTRY_FILE (label=$ISO_LABEL, uuid=$BOOT_UUID, prefix=${PATH_PREFIX:-/})"
-        STATE="CLEANUP"
-        ;;
-
-    CLEANUP)
-        cleanup
-        exit "$EXIT_CODE"
-        ;;
-
-    esac
-done
+log_ok "Updated $ENTRY_FILE (label=$ISO_LABEL, uuid=$BOOT_UUID, prefix=${PATH_PREFIX:-/})"
+exit 0
