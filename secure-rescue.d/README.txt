@@ -49,7 +49,7 @@ SYSTEM & PROJECT LAYOUT
    +-- common/
    |    +-- 00_global_variables.sh   Global constants, paths & defaults
    |    +-- 01_output_formatted.sh   Structured logging (Log, [ 4-CHAR-LABEL ])
-   |    +-- 02_tools_required.sh     Tool checks & on-demand installation
+   |    +-- 02_ToolsRequired.sh     Tool checks & on-demand installation
    |    +-- 03_rescue_restore.sh     Device prompting & target mount helpers
    |    +-- 04_prerequisite.sh       Requirement validation (Required)
    +-- install.sh                    Initial system setup / installation
@@ -103,6 +103,9 @@ USAGE
 -----
 
 1. Setup / installation:
+   Installs the scripts in /boot/scripts directory to make them
+   easier accessible in the ArchISO environment.
+   
    sudo ./install.sh
 
 2. Snapshot backup (snapshot-system.sh):
@@ -111,10 +114,12 @@ USAGE
    completed snapshot via --link-dest, rotates old snapshots (default:
    max. 3), and updates /home/data/backups/latest. Incomplete runs keep
    .incomplete until finished and are ignored as reference snapshots.
+
    sudo ./snapshot-system.sh
 
 3. System restore (restore-system.sh):
    Restores snapshot data onto a running or prepared system.
+   
    sudo ./restore-system.sh
 
 4. Rescue restore (rescue-restore.sh):
@@ -123,6 +128,7 @@ USAGE
    - ROOT:              /dev/sdc3 (or sdc3)
    - BOOT:              /dev/sdc1 (or sdc1)
    - DATA (/home/data): /dev/sdb1 (or sdb1)
+   
    sudo ./rescue-restore.sh
 
 5. Stage ArchISO rescue entry (setup-archiso-rescue.sh):
@@ -131,6 +137,7 @@ USAGE
    initramfs-linux.img to /boot/archiso/, and writes
    /boot/loader/entries/archiso.conf with copytoram. Reboot and pick
    "Arch Linux Rescue (archiso)" in systemd-boot when needed.
+   
    sudo ./setup-archiso-rescue.sh
 
 
